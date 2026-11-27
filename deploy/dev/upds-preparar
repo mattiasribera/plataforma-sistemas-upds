@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# One-time (and re-runnable) setup of a developer's home on the VM: git
+# identity, SSH key for GitHub, a clone of the repo on `develop` and the
+# frontend dependencies, plus the ~/GUIA-UPDS.md link to the team work guide.
+# Runs as the developer, never as root, and only writes
+# inside $HOME. `--revisar` only checks and writes nothing.
+#
+#   upds-preparar [--nombre "Tu Nombre"] [--correo tu@correo] [--revisar]
+set -uo pipefail
+
+REPO_SSH=git@github.com:mattiasribera/Soporte_Tecnico.git
+REPO_HTTPS=https://github.com/mattiasribera/Soporte_Tecnico.git
+DEST=${UPDS_REPO_DIR:-$HOME/Soporte_Tecnico}
+KEY=$HOME/.ssh/id_ed25519
+NODE_MIN=22.22.3 # @angular/cli 22 engines: ^22.22.3 || ^24.15.0 || >=26
+# GitHub's published SSH host key fingerprints:
+# https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+GITHUB_FPS="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM
+SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+
+uso() {
+	cat <<'EOF'
+Uso: upds-preparar [--nombre "Tu Nombre"] [--correo tu@correo] [--revisar]
+
+Prepara tu home en la VM para trabajar en Soporte_Tecnico (sin sudo):
+  1. git: nombre, correo y opciones del proyecto (no cambia una identidad ya puesta)
+  2. clave SSH ~/.ssh/id_ed25519 y github.com verificado en known_hosts
+  3. comprueba que GitHub acepta tu clave
+  4. clona el repo en ~/Soporte_Tecnico (rama develop); si ya existe, avisa
+     si tu develop está detrás de origin/develop (no actualiza nada solo)
+  5. npm ci en frontend-angular
+
+Se puede volver a ejecutar: solo hace lo que falta.
+  --revisar   solo comprueba, no escribe nada
+EOF
+}
+
+NOMBRE='' CORREO='' REVISAR=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	--nombre) NOMBRE=${2:-}; shift 2 || { uso >&2; exit 2; } ;;
+	--nombre=*) NOMBRE=${1#*=}; shift ;;
+	--correo) CORREO=${2:-}; shift 2 || { uso >&2; exit 2; } ;;
+	--correo=*) CORREO=${1#*=}; shift ;;
+	--revisar) REVISAR=1; shift ;;
+	-h | --help) uso; exit 0 ;;
+	*) echo "Opción desconocida: $1" >&2; uso >&2; exit 2 ;;
+	esac
+done
+
+[ "$(id -u)" != 0 ] || { echo "Ejecútalo con tu usuario, no como root." >&2; exit 1; }
+
+ok() { printf '  [ok] %s\n' "$*"; }
+falta() { printf '  [--] %s\n' "$*"; PENDIENTE=1; }
+aviso() { printf '  [!!] %s\n' "$*"; }
+info() { printf '  [ii] %s\n' "$*"; }
+paso() { printf '\n== %s\n' "$*"; }
+PENDIENTE=0
+
+version_ok() { # $1 >= $2 (x.y.z)
+	[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]
+}
+
+github_fp_ok() { # every fingerprint on stdin is one of GitHub's
+	local fp n=0
+	while read -r _ fp _; do
+		n=$((n + 1))
+		printf '%s\n' "$GITHUB_FPS" | grep -qxF "$fp" || return 1
+	done
+	[ "$n" -gt 0 ]
+}
+
+ssh_github() { # prints the GitHub user if the key is accepted
+	local out
+	out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+		-o UpdateHostKeys=no git@github.com 2>&1)
+	case $out in
+	*"successfully authenticated"*) printf '%s\n' "$out" | sed -n 's/^Hi \([^!]*\)!.*/\1/p' ;;
+	*) return 1 ;;
+	esac
+}
+
+# ---------------------------------------------------------------- herramientas
+paso "Herramientas"
+if command -v node >/dev/null && command -v npm >/dev/null; then
+	NODE_V=$(node -v | sed 's/^v//')
+	if version_ok "$NODE_V" "$NODE_MIN"; then
+		ok "node $NODE_V, npm $(npm -v)"
+	else
+		falta "node $NODE_V es viejo para Angular 22 (mínimo $NODE_MIN): avisa al administrador de la VM"
+	fi
+else
+	falta "no hay node/npm en la VM: avisa al administrador de la VM (sudo deploy/dev/instalar-trabajo.sh)"
+fi
+for g in upds docker; do
+	if id -nG | tr ' ' '\n' | grep -qx "$g"; then ok "grupo $g"; else aviso "no estás en el grupo $g (o falta cerrar sesión y volver a entrar)"; fi
+done
+
+# ---------------------------------------------------------------------- git
+paso "Git"
+ACT_NOMBRE=$(git config --global user.name || true)
+ACT_CORREO=$(git config --global user.email || true)
+preguntar() { # $1 prompt -> stdout
+	local r=''
+	if [ -t 0 ]; then read -r -p "  $1: " r; fi
+	printf '%s' "$r"
+}
+if [ -n "$ACT_NOMBRE" ] && [ -n "$ACT_CORREO" ]; then
+	ok "identidad: $ACT_NOMBRE <$ACT_CORREO>"
+	if { [ -n "$NOMBRE" ] && [ "$NOMBRE" != "$ACT_NOMBRE" ]; } || { [ -n "$CORREO" ] && [ "$CORREO" != "$ACT_CORREO" ]; }; then
+		aviso "es distinta de la que pasaste; no la cambio (usa git config --global si quieres cambiarla)"
+	fi
+elif [ "$REVISAR" = 1 ]; then
+	falta "falta git user.name/user.email"
+else
+	[ -n "$ACT_NOMBRE" ] && NOMBRE=$ACT_NOMBRE
+	[ -n "$ACT_CORREO" ] && CORREO=$ACT_CORREO
+	[ -n "$NOMBRE" ] || NOMBRE=$(preguntar "Tu nombre y apellido (para los commits)")
+	[ -n "$CORREO" ] || CORREO=$(preguntar "Tu correo de GitHub")
+	if [ -z "$NOMBRE" ] || [ -z "$CORREO" ]; then
+		echo "Faltan nombre o correo: vuelve a ejecutar con --nombre \"Tu Nombre\" --correo tu@correo" >&2
+		exit 1
+	fi
+	git config --global user.name "$NOMBRE"
+	git config --global user.email "$CORREO"
+	ok "identidad: $NOMBRE <$CORREO>"
+fi
+CORREO=${CORREO:-$ACT_CORREO}
+# Project conventions, only where the user has not chosen something else.
+for kv in init.defaultBranch=main pull.rebase=false push.autoSetupRemote=true; do
+	k=${kv%%=*} v=${kv#*=}
+	cur=$(git config --global "$k" || true)
+	if [ -n "$cur" ]; then
+		ok "$k=$cur"
+	elif [ "$REVISAR" = 1 ]; then
+		falta "$k sin configurar (se pondría $v)"
+	else
+		git config --global "$k" "$v"
+		ok "$k=$v"
+	fi
+done
+
+# ---------------------------------------------------------------------- ssh
+paso "SSH con GitHub"
+if [ -f "$KEY" ]; then
+	ok "clave $KEY"
+elif [ "$REVISAR" = 1 ]; then
+	falta "no tienes clave $KEY"
+else
+	install -d -m 700 "$HOME/.ssh"
+	ssh-keygen -q -t ed25519 -C "${CORREO:-$(id -un)} (vm upds)" -N "" -f "$KEY"
+	ok "clave nueva $KEY"
+fi
+
+KH=$HOME/.ssh/known_hosts
+if [ -f "$KH" ] && ssh-keygen -F github.com -f "$KH" >/dev/null 2>&1; then
+	if ssh-keygen -l -E sha256 -F github.com -f "$KH" 2>/dev/null | grep -v '^#' |
+		awk '{print "x", $NF}' | github_fp_ok; then
+		ok "github.com en known_hosts (huellas verificadas)"
+	else
+		aviso "known_hosts tiene una clave de github.com que NO es la publicada por GitHub: revísala (ssh-keygen -R github.com)"
+		PENDIENTE=1
+	fi
+elif [ "$REVISAR" = 1 ]; then
+	falta "github.com no está en known_hosts"
+else
+	tmp=$(mktemp)
+	ssh-keyscan -T 10 -t ed25519,ecdsa,rsa github.com 2>/dev/null >"$tmp"
+	if [ -s "$tmp" ] && ssh-keygen -l -E sha256 -f "$tmp" | github_fp_ok; then
+		install -d -m 700 "$HOME/.ssh"
+		cat "$tmp" >>"$KH"
+		chmod 600 "$KH"
+		ok "github.com agregado a known_hosts (huellas = las publicadas por GitHub)"
+	else
+		aviso "las huellas de github.com no coinciden con las publicadas: no las agrego"
+		PENDIENTE=1
+	fi
+	rm -f "$tmp"
+fi
+
+GH_USER=''
+if [ -f "$KEY" ] && [ -f "$KH" ] && GH_USER=$(ssh_github); then
+	ok "GitHub te reconoce como: ${GH_USER:-?}"
+elif [ -f "$KEY.pub" ]; then
+	falta "GitHub todavía no acepta tu clave. Agrégala así:"
+	cat <<EOF
+
+     1. Abre https://github.com/settings/ssh/new
+     2. Title: VM UPDS    Key type: Authentication Key
+     3. En "Key" pega esta línea completa:
+
+$(cat "$KEY.pub")
+
+     4. Vuelve a ejecutar: upds-preparar
+EOF
+fi
+
+# --------------------------------------------------------------------- repo
+paso "Repositorio"
+if [ -d "$DEST/.git" ]; then
+	ok "$DEST ($(git -C "$DEST" branch --show-current 2>/dev/null || echo '?'))"
+	url=$(git -C "$DEST" remote get-url origin 2>/dev/null || true)
+	case $url in
+	"$REPO_HTTPS")
+		# The repo is private: HTTPS fetches need credentials, so move to SSH.
+		if [ "$REVISAR" = 1 ]; then
+			falta "origin trae por HTTPS (el repo es privado): ejecuta upds-preparar para pasarlo a SSH"
+		elif [ -n "$GH_USER" ]; then
+			git -C "$DEST" remote set-url origin "$REPO_SSH"
+			git -C "$DEST" config --unset remote.origin.pushurl || true
+			ok "origin pasado a SSH ($REPO_SSH)"
+		else
+			falta "origin trae por HTTPS; se pasa a SSH cuando GitHub acepte tu clave"
+		fi
+		;;
+	*mattiasribera/Soporte_Tecnico*) ;;
+	*) aviso "origin es '$url', no mattiasribera/Soporte_Tecnico" ;;
+	esac
+	# Freshness: only fetches remote refs; never touches branches or files.
+	GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
+		timeout 30 git -C "$DEST" fetch -q origin develop 2>/dev/null ||
+		aviso "no pude consultar GitHub (git fetch); no sé si develop está al día"
+	if atras=$(git -C "$DEST" rev-list --count develop..origin/develop 2>/dev/null); then
+		if [ "$atras" -gt 0 ]; then
+			falta "tu develop va $atras commit(s) detrás de origin/develop: cd $DEST && git switch develop && git pull (y en tu rama: git merge develop)"
+		else
+			ok "develop al día con origin/develop"
+		fi
+	fi
+	rama=$(git -C "$DEST" branch --show-current 2>/dev/null || true)
+	if [ -n "$rama" ] && [ "$rama" != develop ]; then
+		info "estás en la rama $rama (no develop); para traer lo último: git merge develop"
+	fi
+elif [ -e "$DEST" ]; then
+	aviso "$DEST existe pero no es un repo git: no lo toco"
+	PENDIENTE=1
+elif [ "$REVISAR" = 1 ]; then
+	falta "no está clonado en $DEST"
+elif [ -n "$GH_USER" ]; then
+	# The repo is private: SSH is the only way to clone without a token.
+	if git clone --branch develop "$REPO_SSH" "$DEST"; then
+		ok "clonado por SSH en $DEST (develop)"
+	else
+		falta "no pude clonar: acepta la invitación al repo en https://github.com/mattiasribera/Soporte_Tecnico/invitations (o la del correo); si no tienes ninguna, pide al administrador que invite a tu usuario de GitHub ($GH_USER) como colaborador"
+	fi
+else
+	falta "no se puede clonar todavía: el repo es privado y GitHub aún no acepta tu clave (paso anterior)"
+fi
+
+# ------------------------------------------------------------------ frontend
+paso "Frontend (npm ci)"
+FRONT=$DEST/frontend-angular
+if [ ! -f "$FRONT/package-lock.json" ]; then
+	falta "no hay $FRONT/package-lock.json (¿falta clonar?)"
+elif [ -f "$FRONT/node_modules/.package-lock.json" ] && [ ! "$FRONT/package-lock.json" -nt "$FRONT/node_modules/.package-lock.json" ]; then
+	ok "node_modules al día"
+elif [ "$REVISAR" = 1 ]; then
+	falta "falta npm ci en $FRONT"
+elif ! command -v npm >/dev/null; then
+	falta "no hay npm: no puedo instalar dependencias"
+else
+	(cd "$FRONT" && NG_CLI_ANALYTICS=false npm ci --no-audit --no-fund --no-update-notifier) || exit 1
+	ok "dependencias instaladas"
+fi
+if [ -x "$FRONT/node_modules/.bin/ng" ]; then
+	ok "Angular CLI $("$FRONT/node_modules/.bin/ng" version 2>/dev/null | sed -n 's/^Angular CLI *: *//p' | head -1)"
+fi
+
+# --------------------------------------------------------------------- guía
+paso "Guía de trabajo"
+GUIA=/usr/local/share/upds/GUIA.md
+GUIA_LINK=$HOME/GUIA-UPDS.md
+if [ ! -f "$GUIA" ]; then
+	aviso "no está instalada $GUIA: avisa al administrador de la VM (sudo deploy/dev/instalar-trabajo.sh)"
+elif [ -L "$GUIA_LINK" ] && [ "$(readlink "$GUIA_LINK")" = "$GUIA" ]; then
+	ok "$GUIA_LINK"
+elif [ -e "$GUIA_LINK" ] || [ -L "$GUIA_LINK" ]; then
+	# Never replace a file the user created.
+	aviso "$GUIA_LINK ya existe y no es el enlace a $GUIA: no lo toco (la guía está en $GUIA)"
+elif [ "$REVISAR" = 1 ]; then
+	falta "falta el enlace $GUIA_LINK"
+else
+	ln -s "$GUIA" "$GUIA_LINK"
+	ok "$GUIA_LINK"
+fi
+
+# ------------------------------------------------------------------ siguiente
+paso "Siguiente"
+if [ "$PENDIENTE" = 1 ]; then
+	echo "  Quedan pasos marcados con [--] o [!!]; resuélvelos y vuelve a ejecutar upds-preparar."
+fi
+cat <<EOF
+  - Lee la guía paso a paso: less ~/GUIA-UPDS.md (en VS Code: ábrela y Ctrl+Shift+V).
+  - Desde Windows: VS Code + Remote-SSH, abre la carpeta $DEST.
+  - Frontend contra la API de desarrollo: upds-front (tu puerto: $(upds-front --puerto-de 2>/dev/null || echo 'ver upds-front --help')).
+  - Si tu rama cambia el backend o migraciones: upds-back, luego upds-front --backend propio.
+  - Rama nueva: git switch develop && git pull && git switch -c feat/mi-cambio
+  - Opcional, PRs desde la terminal: gh auth login (GitHub.com, SSH, navegador).
+  - Guía del equipo: $DEST/CONTRIBUTING.md
+EOF
+[ "$REVISAR" = 1 ] && [ "$PENDIENTE" = 1 ] && exit 3
+exit 0

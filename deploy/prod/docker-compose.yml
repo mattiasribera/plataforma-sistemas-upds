@@ -1,0 +1,61 @@
+name: upds-prod
+
+services:
+  db:
+    image: docker.io/postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-soporte_upds}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5435:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      retries: 5
+
+  api:
+    build:
+      context: ../../backend-fastapi
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5013"]
+    env_file: [.env.prod]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-soporte_upds}
+      # Overrides the value in .env.prod: files now live under the bind below.
+      ASIGNACION_DATA_DIR: /mnt/vm/${UPDS_NAS_NAME:-nas-stupds}/asignacion
+    volumes:
+      # Photos, signatures and data files live on the auxiliares NAS (SMB share
+      # mounted on the VM at /mnt/nas-stupds by an /etc/fstab systemd automount).
+      # Bind the PARENT folder, never the share itself: binding the automount
+      # point makes the container start trigger the CIFS mount, and when the NAS
+      # is down runc fails with "no such device" and Docker never retries, so the
+      # API stays down (outage of 2026-11-12). With the parent bound the API
+      # always starts; `rslave` makes the share appear inside the container as
+      # soon as it is mounted on the VM, without restarting the API. While it is
+      # down the API answers 503 only on file endpoints. Override
+      # UPDS_NAS_PARENT/UPDS_NAS_NAME if the mount moves.
+      - type: bind
+        source: ${UPDS_NAS_PARENT:-/mnt}
+        target: /mnt/vm
+        bind:
+          propagation: rslave
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  horarios:
+    build:
+      context: ../../frontend-angular
+    ports:
+      - "127.0.0.1:4213:4213"
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  # Previous home of /app/data/asignacion, kept for rollback; no longer mounted.
+  asignacion-data:

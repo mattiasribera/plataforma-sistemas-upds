@@ -1,0 +1,43 @@
+{
+  "$schema": "./node_modules/@angular/service-worker/config/schema.json",
+  "index": "/index.html",
+  "navigationRequestStrategy": "freshness",
+  "navigationUrls": ["/**", "!/**/*.*", "!/**/*__*", "!/**/*__*/**", "!/api/**", "!/cdn-cgi/**"],
+  "assetGroups": [
+    {
+      "name": "app",
+      "installMode": "prefetch",
+      "resources": {
+        "files": ["/favicon.ico", "/index.html", "/manifest.webmanifest", "/*.css", "/*.js"]
+      }
+    },
+    {
+      "name": "assets",
+      "installMode": "lazy",
+      "updateMode": "prefetch",
+      "resources": {
+        "files": ["/**/*.(svg|cur|jpg|jpeg|png|apng|webp|avif|gif|otf|ttf|woff|woff2)"]
+      }
+    },
+    {
+      "name": "fuentes",
+      "installMode": "lazy",
+      "updateMode": "lazy",
+      "resources": {
+        "urls": ["https://fonts.googleapis.com/**", "https://fonts.gstatic.com/**"]
+      }
+    }
+  ],
+  "dataGroups": [
+    {
+      "name": "catalogos",
+      "urls": [
+        "/api/asignacion/carreras", "/api/asignacion/docentes", "/api/asignacion/materias",
+        "/api/asignacion/ambientes", "/api/asignacion/ambientes?**", "/api/asignacion/ambiente-pcs",
+        "/api/asignacion/sistemas-academicos", "/api/asignacion/bloques-horario",
+        "/api/asignacion/tipos-reserva", "/api/asignacion/feriados"
+      ],
+      "cacheConfig": { "strategy": "freshness", "timeout": "3s", "maxSize": 20, "maxAge": "7d" }
+    }
+  ]
+}

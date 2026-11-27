@@ -1,0 +1,48 @@
+# Development stack on the VM: same images as production, fully separate state.
+# Deployed with `upds-desplegar --entorno dev` from /srv/upds-dev/releases/<release>.
+# It never touches production: own project name, own database volume, own data
+# directory on the local disk (no NAS), no Cloudflare tunnel.
+name: upds-dev
+
+services:
+  db:
+    image: docker.io/postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-soporte_upds_dev}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5436:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      retries: 5
+
+  api:
+    build:
+      context: ../../backend-fastapi
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5013"]
+    env_file: [.env.dev]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-soporte_upds_dev}
+    volumes:
+      - ${UPDS_DATA_DIR:-/srv/upds-dev/data}:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  horarios:
+    build:
+      context: ../../frontend-angular
+    ports:
+      # Team VPN address only (set in .env.dev): reachable from the team's VPN, not the LAN.
+      - "${UPDS_DEV_WEB_BIND:?Set UPDS_DEV_WEB_BIND in .env.dev}:4214:4213"
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  pgdata:

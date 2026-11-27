@@ -1,0 +1,8 @@
+[Unit]
+Description=UPDS prod weekly mirror of the NAS files to the VM disk
+After=remote-fs.target
+Wants=remote-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/upds-backup-multimedia

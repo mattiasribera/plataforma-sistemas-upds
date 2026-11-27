@@ -1,0 +1,42 @@
+/* Paper ticket shared by the ticket view and its edit mode: shape, notches, stub and stamps */
+:host { display: block; --papel: #fffdf8; --papel-linea: #ece4d3; --papel-perfo: #d6cdb8; --talon: #223b87; }
+:host-context(.oscuro) { --papel: #262b38; --papel-linea: #3a4152; --papel-perfo: #4f5870; --talon: #1d3478; }
+/* The shadow follows the cut notches (a box-shadow would draw the rectangle) */
+.sombra { filter: drop-shadow(0 6px 14px rgb(0 0 0 / .22)) drop-shadow(0 1px 2px rgb(0 0 0 / .12)); }
+/* Phone: stub at the bottom, notches on the sides at the perforation */
+.ticket {
+  --corte: calc(100% - var(--alto-talon, 112px));
+  position: relative; display: grid; border-radius: 14px; background: var(--papel);
+  -webkit-mask: radial-gradient(circle 14px at 0 var(--corte), #0000 98%, #000) left / 51% 100% no-repeat,
+                radial-gradient(circle 14px at 100% var(--corte), #0000 98%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle 14px at 0 var(--corte), #0000 98%, #000) left / 51% 100% no-repeat,
+        radial-gradient(circle 14px at 100% var(--corte), #0000 98%, #000) right / 51% 100% no-repeat;
+}
+.cuerpo { border-bottom: 2px dashed var(--papel-perfo); }
+.talon { background: var(--talon); color: #fff; min-height: var(--alto-talon, 112px); }
+/* Desktop: stub on the right, notches top and bottom */
+@media (min-width: 40rem) {
+  .ticket {
+    --corte: calc(100% - 204px); grid-template-columns: minmax(0, 1fr) 204px;
+    -webkit-mask: radial-gradient(circle 15px at var(--corte) 0, #0000 98%, #000) top / 100% 51% no-repeat,
+                  radial-gradient(circle 15px at var(--corte) 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+    mask: radial-gradient(circle 15px at var(--corte) 0, #0000 98%, #000) top / 100% 51% no-repeat,
+          radial-gradient(circle 15px at var(--corte) 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+  }
+  .cuerpo { border-bottom: 0; border-right: 2px dashed var(--papel-perfo); }
+  .talon { min-height: 0; }
+}
+.hito .talon { background: linear-gradient(135deg, #b8860b, #e9c46a 45%, #b8860b); color: #3b2a00; }
+.linea-papel { border-color: var(--papel-linea); }
+.rotulo { display: block; font: 700 9.5px/1.3 Montserrat, Arial, sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+
+/* Rubber stamp: grainy ink, slightly rotated */
+.sello {
+  position: absolute; top: 12px; right: 14px; pointer-events: none; font: 900 13px Montserrat, Arial, sans-serif; letter-spacing: .14em;
+  text-transform: uppercase; padding: 2px 10px; border: 2px solid currentColor; border-radius: 7px; transform: rotate(-11deg); opacity: .82;
+  -webkit-mask: repeating-linear-gradient(35deg, #000 0 3px, rgb(0 0 0 / .72) 3px 4px);
+  mask: repeating-linear-gradient(35deg, #000 0 3px, rgb(0 0 0 / .72) 3px 4px);
+}
+@media (min-width: 40rem) { .sello { top: 18px; right: 228px; font-size: 22px; padding: 4px 14px; border-width: 3px; border-radius: 8px; } }
+.sello.sello-mini { position: static; font-size: 10.5px; padding: 2px 8px; border-width: 2px; border-radius: 6px; letter-spacing: .1em; transform: rotate(-6deg); }
+

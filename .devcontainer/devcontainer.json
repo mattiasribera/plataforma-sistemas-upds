@@ -1,0 +1,38 @@
+// Dev container for working from a personal PC (VS Code "Dev Containers" or
+// GitHub Codespaces). Same toolchain as CI (.github/workflows/ci.yml):
+// Python 3.12 for backend-fastapi, Node 24 for frontend-angular, ruff pinned.
+//
+// It has no database: run the frontend against the shared development API
+// (`npm run start:dev`, needs Tailscale) or point DATABASE_URL at your own
+// Postgres. On the VM, use `upds-back` / `upds-front` instead (CONTRIBUTING.md).
+{
+  "name": "Soporte_Tecnico",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" }
+  },
+  "containerEnv": {
+    "NG_CLI_ANALYTICS": "false"
+  },
+  "postCreateCommand": "pip install --user -r backend-fastapi/requirements.txt ruff==0.17.1 && cd frontend-angular && npm ci --no-audit --no-fund",
+  "forwardPorts": [4200, 5013],
+  "portsAttributes": {
+    "4200": { "label": "Angular (ng serve)" },
+    "5013": { "label": "FastAPI (uvicorn)" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "charliermarsh.ruff",
+        "angular.ng-template",
+        "editorconfig.editorconfig"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/usr/local/bin/python",
+        "[python]": { "editor.defaultFormatter": "charliermarsh.ruff" }
+      }
+    }
+  }
+}

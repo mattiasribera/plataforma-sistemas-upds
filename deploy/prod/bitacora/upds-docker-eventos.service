@@ -1,0 +1,22 @@
+[Unit]
+Description=upds: log docker container, image and volume events
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/docker events --format '{{json .}}' \
+  --filter type=container --filter type=image --filter type=volume \
+  --filter event=create --filter event=start --filter event=restart \
+  --filter event=stop --filter event=kill --filter event=die --filter event=oom \
+  --filter event=destroy --filter event=rename --filter event=update \
+  --filter event=pause --filter event=unpause --filter event=pull \
+  --filter event=tag --filter event=untag --filter event=delete \
+  --filter event=import --filter event=load --filter event=prune
+StandardOutput=append:/var/log/upds/docker-eventos.log
+StandardError=journal
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

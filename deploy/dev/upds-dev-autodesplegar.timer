@@ -1,0 +1,13 @@
+[Unit]
+Description=UPDS dev: check develop for a new commit every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+AccuracySec=30s
+# Persistent= only applies to OnCalendar= timers; a missed monotonic run needs
+# no catch-up because the next one compares against GitHub again.
+
+[Install]
+WantedBy=timers.target

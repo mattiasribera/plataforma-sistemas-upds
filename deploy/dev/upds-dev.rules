@@ -1,0 +1,12 @@
+## Development stack (upds-dev). Installed as /etc/audit/rules.d/upds-dev.rules
+## by deploy/dev/instalar.sh; same keys as the production rules.
+-w /srv/upds-dev/shared -p wa -k upds-secretos
+-w /srv/upds-dev/current -p wa -k upds-despliegue
+-w /srv/upds-dev/releases -p wa -k upds-despliegue
+-w /usr/local/bin/upds-desplegar -p wa -k upds-config
+-w /usr/local/bin/upds-dev-refrescar -p wa -k upds-config
+-w /etc/sudoers.d/upds-dev -p wa -k upds-config
+-w /etc/audit/rules.d/upds-dev.rules -p wa -k upds-config
+-w /usr/local/sbin/upds-dev-autodesplegar -p wa -k upds-config
+-w /etc/systemd/system/upds-dev-autodesplegar.service -p wa -k upds-config
+-w /etc/systemd/system/upds-dev-autodesplegar.timer -p wa -k upds-config

@@ -1,0 +1,339 @@
+#!/usr/bin/env bash
+# Personal backend sandbox: the developer's own API + Postgres on the VM, so
+# backend and migration changes are tried without touching the shared dev stack.
+#
+#   upds-back [--actualizar | --parar | --estado | --logs [servicio] |
+#              --reiniciar-db | --desde-dev | --desde-dump ARCHIVO |
+#              --puertos [usuario]] [--si]
+#
+# Compose project `upds-<user>` (sandbox.compose.yml), own Postgres volume, own
+# secrets in ~/.config/upds/sandbox.env (0600, generated once, never prod or dev
+# secrets), API = `uvicorn --reload` over ~/Soporte_Tecnico/backend-fastapi after
+# `alembic upgrade head`. Ports bind 127.0.0.1 only. Runs as the developer
+# (group `docker`), never as root. The only thing it reads from the shared dev
+# stack is a pg_dump of its database (--desde-dev); it never writes to it.
+set -euo pipefail
+
+DEST=${UPDS_REPO_DIR:-$HOME/Soporte_Tecnico}
+BACK=$DEST/backend-fastapi
+COMPOSE=${UPDS_SANDBOX_COMPOSE:-/usr/local/share/upds/sandbox.compose.yml}
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/upds
+ENV_FILE=$CONF_DIR/sandbox.env
+DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/upds-sandbox/data
+DEV_DB=upds-dev-db-1
+# Compose projects that already exist on the VM: a user with one of these names
+# would collide with a shared stack.
+RESERVED='dev prod cloudflared'
+
+indice_de() { # same scheme as upds-front: dev1 1, dev2 2, dev3 3, others uid - 999
+	local u=$1 uid
+	case $u in
+	dev1) echo 1 ;;
+	dev2) echo 2 ;;
+	dev3) echo 3 ;;
+	*)
+		uid=$(id -u "$u") || return 1
+		echo $((uid - 999))
+		;;
+	esac
+}
+puerto_api() { echo $((5200 + $(indice_de "$1"))); }
+puerto_db() { echo $((5440 + $(indice_de "$1"))); }
+
+USUARIO=$(id -un)
+
+uso() {
+	cat <<EOF
+Uso: upds-back [opción] [--si]
+
+Tu backend propio en la VM (API + Postgres), separado del entorno de desarrollo
+compartido. La API corre tu clon ($BACK) con recarga
+automática y aplica tus migraciones (alembic upgrade head) al arrancar.
+
+  (sin opción)          levanta o actualiza tu sandbox
+  --actualizar          tu clon := develop al día (origin/develop, solo avance
+                        rápido) y levanta el sandbox; avisa si cambiaron las
+                        dependencias del frontend o hay migraciones nuevas
+  --parar               lo detiene (los datos se conservan)
+  --estado              contenedores, salud de la API y migración actual
+  --logs [api|db]       sigue los logs (por defecto la API); Ctrl+C sale
+  --reiniciar-db        base vacía + migraciones de tu rama
+  --desde-dev           base := copia de la base de DESARROLLO + tus migraciones
+  --desde-dump ARCHIVO  base := un dump (pg_dump -Fc) que puedas leer + tus migraciones
+  --puertos [usuario]   solo muestra los puertos (por defecto los tuyos)
+  --si                  no pide confirmación al borrar tu base
+
+Puertos (solo 127.0.0.1): API 5200 + n, Postgres 5440 + n,
+n = dev1 1, dev2 2, dev3 3, otros uid - 999.
+Tus puertos: API $(puerto_api "$USUARIO"), Postgres $(puerto_db "$USUARIO").
+
+Frontend contra tu sandbox: upds-front --backend propio
+Con base vacía no hay usuarios para entrar: usa --desde-dev.
+EOF
+}
+
+ACCION=iniciar ARG='' SI=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	--actualizar) ACCION=actualizar; shift ;;
+	--parar) ACCION=parar; shift ;;
+	--estado) ACCION=estado; shift ;;
+	--logs)
+		ACCION=logs
+		shift
+		case ${1:-} in api | db) ARG=$1; shift ;; esac
+		;;
+	--reiniciar-db) ACCION=reiniciar; shift ;;
+	--desde-dev) ACCION=desde-dev; shift ;;
+	--desde-dump) ACCION=desde-dump; ARG=${2:-}; shift 2 || { uso >&2; exit 2; } ;;
+	--desde-dump=*) ACCION=desde-dump; ARG=${1#*=}; shift ;;
+	--puertos)
+		u=${2:-$USUARIO}
+		echo "api $(puerto_api "$u") db $(puerto_db "$u")"
+		exit
+		;;
+	--si) SI=1; shift ;;
+	-h | --help) uso; exit 0 ;;
+	*) echo "Opción desconocida: $1" >&2; uso >&2; exit 2 ;;
+	esac
+done
+
+# ------------------------------------------------------------------ checks
+[ "$(id -u)" != 0 ] || { echo "Ejecútalo con tu usuario, no como root." >&2; exit 1; }
+case $USUARIO in
+'' | *[!a-z0-9_-]* | [_-]*) echo "Tu usuario '$USUARIO' no sirve como nombre de proyecto compose." >&2; exit 1 ;;
+esac
+for r in $RESERVED; do
+	[ "$USUARIO" != "$r" ] || { echo "El usuario '$USUARIO' chocaría con el proyecto upds-$r." >&2; exit 1; }
+done
+PROYECTO=upds-$USUARIO
+API_PORT=$(puerto_api "$USUARIO")
+DB_PORT=$(puerto_db "$USUARIO")
+[ "$API_PORT" -gt 5200 ] && [ "$API_PORT" -lt 5240 ] || {
+	echo "Tu puerto calculado ($API_PORT) está fuera del rango 5201-5239: avisa al administrador de la VM." >&2
+	exit 1
+}
+
+docker info >/dev/null 2>&1 || {
+	echo "No tienes acceso a docker (¿estás en el grupo docker? cierra sesión y vuelve a entrar)." >&2
+	exit 1
+}
+if [ ! -f "$COMPOSE" ]; then
+	if [ -f "$DEST/deploy/dev/sandbox.compose.yml" ]; then
+		COMPOSE=$DEST/deploy/dev/sandbox.compose.yml
+	else
+		echo "No encuentro sandbox.compose.yml: avisa al administrador de la VM (sudo deploy/dev/instalar-trabajo.sh)." >&2
+		exit 1
+	fi
+fi
+[ -f "$BACK/requirements.txt" ] || { echo "No encuentro $BACK: ejecuta upds-preparar" >&2; exit 1; }
+[ -f "$BACK/alembic.ini" ] || { echo "No encuentro $BACK/alembic.ini" >&2; exit 1; }
+
+# ------------------------------------------------------------------ secrets
+secretos() { # generated once, only for this sandbox; never printed
+	if [ -f "$ENV_FILE" ]; then
+		if [ "$(stat -c %a "$ENV_FILE")" != 600 ]; then
+			chmod 600 "$ENV_FILE"
+			echo "AVISO: $ENV_FILE tenía otros permisos; ahora es 600" >&2
+		fi
+		return
+	fi
+	local tmp
+	(
+		umask 077
+		install -d -m 700 "$CONF_DIR"
+		tmp=$(mktemp "$CONF_DIR/.sandbox.env.XXXXXX")
+		{
+			echo "# Secrets of $USUARIO's backend sandbox (upds-back). Not prod, not dev."
+			echo "POSTGRES_USER=soporte"
+			echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+			echo "POSTGRES_DB=soporte_upds_sandbox"
+			echo "JWT_SECRET=$(openssl rand -hex 32)"
+		} >"$tmp"
+		chmod 600 "$tmp"
+		mv "$tmp" "$ENV_FILE"
+	)
+	echo "Generado $ENV_FILE (valores nuevos, solo para tu sandbox)"
+}
+
+dc() {
+	UPDS_USER=$USUARIO UPDS_UID=$(id -u) UPDS_GID=$(id -g) \
+		UPDS_BACKEND_DIR=$BACK UPDS_DATA_DIR=$DATA_DIR \
+		UPDS_API_PORT=$API_PORT UPDS_DB_PORT=$DB_PORT \
+		docker compose -p "$PROYECTO" -f "$COMPOSE" --env-file "$ENV_FILE" "$@"
+}
+
+corriendo() { [ -n "$(dc ps --status running -q "${1:-}" 2>/dev/null)" ]; }
+
+puerto_libre() { # $1 port; busy by our own project is fine
+	local p=$1 quien
+	ss -ltnH "sport = :$p" | grep -q . || return 0
+	quien=$(docker ps --filter "publish=$p" --format '{{.Names}}' | head -1)
+	case $quien in "$PROYECTO"-*) return 0 ;; esac
+	echo "El puerto $p ya está en uso${quien:+ por el contenedor $quien}. No arranco." >&2
+	return 1
+}
+
+esperar_api() {
+	local i
+	for i in $(seq 1 60); do
+		if curl -fsS -m 2 "http://127.0.0.1:$API_PORT/health" 2>/dev/null | grep -q '"db": *"up"'; then
+			return 0
+		fi
+		if [ "$i" -gt 3 ] && ! corriendo api; then break; fi
+		sleep 2
+	done
+	echo "La API no responde en http://127.0.0.1:$API_PORT/health. Últimos logs:" >&2
+	dc logs --tail 40 api >&2 || true
+	echo "Corrige tu rama (p. ej. una migración) y vuelve a ejecutar upds-back." >&2
+	return 1
+}
+
+levantar() {
+	puerto_libre "$API_PORT" && puerto_libre "$DB_PORT" || exit 1
+	install -d -m 700 "$DATA_DIR"
+	dc up -d --build --remove-orphans
+	esperar_api || exit 1
+	cat <<EOF
+Sandbox $PROYECTO listo (rama: $(git -C "$DEST" branch --show-current 2>/dev/null || echo '?'))
+  API:      http://127.0.0.1:$API_PORT   (docs: /docs; recarga al guardar)
+  Postgres: 127.0.0.1:$DB_PORT   (credenciales en $ENV_FILE)
+  Frontend: upds-front --backend propio
+  Detener:  upds-back --parar
+EOF
+}
+
+confirmar() {
+	[ "$SI" = 1 ] && return 0
+	if [ ! -t 0 ]; then
+		echo "Esto borra la base de tu sandbox; agrega --si para confirmarlo." >&2
+		exit 1
+	fi
+	local r
+	read -r -p "Esto borra la base de tu sandbox ($PROYECTO). ¿Seguir? [s/N] " r
+	case $r in s | S | si | sí | Sí) ;; *) echo "Cancelado."; exit 1 ;; esac
+}
+
+restauracion_fallida() {
+	echo "La restauración falló: tu base quedó incompleta y la API detenida." >&2
+	echo "Vuelve a intentarlo o empieza vacía con: upds-back --reiniciar-db" >&2
+	exit 1
+}
+
+recrear_db() { # $1: empty | dev | file. API stopped while the database is replaced.
+	local origen=$1
+	puerto_libre "$DB_PORT" || exit 1
+	install -d -m 700 "$DATA_DIR"
+	dc up -d --wait db
+	if [ "$origen" = file ]; then
+		dc exec -T db pg_restore --list <"$ARG" >/dev/null 2>&1 ||
+			{ echo "'$ARG' no es un dump válido (pg_dump -Fc)." >&2; exit 1; }
+	fi
+	dc stop api >/dev/null 2>&1 || true
+	# shellcheck disable=SC2016 # expanded inside the container
+	dc exec -T db sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" &&
+		createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+	case $origen in
+	dev)
+		echo "Copiando la base de desarrollo (solo lectura sobre $DEV_DB)..."
+		# shellcheck disable=SC2016
+		docker exec "$DEV_DB" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' |
+			dc exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl --exit-on-error' ||
+			restauracion_fallida
+		;;
+	file)
+		echo "Restaurando $ARG..."
+		# shellcheck disable=SC2016
+		dc exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl --exit-on-error' <"$ARG" ||
+			restauracion_fallida
+		;;
+	esac
+	echo "Base lista; arranco la API (aplica alembic upgrade head de tu rama)."
+	levantar
+}
+
+actualizar() { # clone := origin/develop (fast-forward only), then levantar
+	local g=(git -C "$DEST") antes rama nuevas quitadas f
+	if ! "${g[@]}" diff --quiet || ! "${g[@]}" diff --cached --quiet; then
+		echo "Tu clon ($DEST) tiene cambios sin commitear: commitéalos o descártalos antes de actualizar." >&2
+		exit 1
+	fi
+	antes=$("${g[@]}" rev-parse HEAD)
+	rama=$("${g[@]}" branch --show-current)
+	"${g[@]}" fetch -q origin develop || { echo "No pude traer origin/develop." >&2; exit 1; }
+	if [ "$rama" != develop ]; then
+		"${g[@]}" checkout -q develop || { echo "No pude cambiar a develop." >&2; exit 1; }
+		echo "Rama: $rama -> develop"
+	fi
+	if ! "${g[@]}" merge -q --ff-only origin/develop; then
+		echo "Tu develop local tiene commits que no están en origin/develop; no lo toco." >&2
+		exit 1
+	fi
+	echo "develop: $("${g[@]}" log --oneline -1)"
+	if ! "${g[@]}" diff --quiet "$antes" HEAD -- frontend-angular/package-lock.json; then
+		echo "AVISO: cambiaron las dependencias del frontend. Detén upds-front y ejecuta: (cd $DEST/frontend-angular && npm ci)"
+	fi
+	quitadas=$("${g[@]}" diff --name-only --diff-filter=D "$antes" HEAD -- backend-fastapi/alembic/versions)
+	if [ -n "$quitadas" ]; then
+		echo "AVISO: tu base puede tener migraciones que develop no conoce (venían de $rama):" >&2
+		while IFS= read -r f; do echo "  $f"; done <<<"$quitadas" >&2
+		echo "  Si la API no arranca, vuelve a la base de desarrollo: upds-back --desde-dev" >&2
+	fi
+	nuevas=$("${g[@]}" diff --name-only --diff-filter=A "$antes" HEAD -- backend-fastapi/alembic/versions)
+	if [ -n "$nuevas" ]; then
+		echo "Migraciones nuevas (se aplican al arrancar la API):"
+		while IFS= read -r f; do echo "  $f"; done <<<"$nuevas"
+		# alembic runs only when the api container starts; --reload alone would skip it
+		if corriendo api; then dc restart api >/dev/null; fi
+	fi
+	levantar
+}
+
+# ------------------------------------------------------------------ actions
+case $ACCION in
+iniciar)
+	secretos
+	levantar
+	;;
+actualizar)
+	secretos
+	actualizar
+	;;
+parar)
+	[ -f "$ENV_FILE" ] || { echo "No tienes sandbox todavía."; exit 0; }
+	dc stop
+	echo "Sandbox detenido; los datos se conservan. Para volver: upds-back"
+	;;
+estado)
+	[ -f "$ENV_FILE" ] || { echo "No tienes sandbox todavía: ejecuta upds-back"; exit 0; }
+	dc ps -a
+	if curl -fsS -m 3 "http://127.0.0.1:$API_PORT/health" 2>/dev/null; then
+		echo
+		dc exec -T api alembic current </dev/null 2>/dev/null | tail -1 || true
+	else
+		echo "API: no responde en http://127.0.0.1:$API_PORT"
+	fi
+	;;
+logs)
+	[ -f "$ENV_FILE" ] || { echo "No tienes sandbox todavía: ejecuta upds-back"; exit 0; }
+	dc logs -f --tail 100 "${ARG:-api}"
+	;;
+reiniciar)
+	secretos
+	confirmar
+	recrear_db empty
+	;;
+desde-dev)
+	docker inspect "$DEV_DB" >/dev/null 2>&1 || { echo "No existe $DEV_DB (el entorno de desarrollo no está desplegado)." >&2; exit 1; }
+	secretos
+	confirmar
+	recrear_db dev
+	echo "Datos: copia de DESARROLLO (sin fotos ni firmas). Entra con tu usuario y contraseña de desarrollo."
+	;;
+desde-dump)
+	[ -n "$ARG" ] && [ -r "$ARG" ] || { echo "No puedo leer el dump '$ARG'." >&2; exit 1; }
+	secretos
+	confirmar
+	recrear_db file
+	;;
+esac

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Refreshes the development database (upds-dev) from the latest production dump.
+#
+#   sudo upds-dev-refrescar
+#
+# Stops the dev api and web, drops and recreates the dev database, restores the
+# newest /var/backups/upds/db/*.dump into it, runs `alembic upgrade head` from
+# the deployed dev release and starts everything again. It only reads the
+# production dump file: it never connects to the production database.
+# Members of `upds` may run it through sudo (/etc/sudoers.d/upds-dev).
+set -euo pipefail
+umask 002
+
+BASE=/srv/upds-dev
+DUMPS=/var/backups/upds/db
+DB=upds-dev-db-1
+API=upds-dev-api-1
+WEB=upds-dev-horarios-1
+BITACORA=$BASE/bitacora/despliegues.log
+export TZ=America/La_Paz
+
+if [ $# -gt 0 ]; then
+	echo "Uso: sudo upds-dev-refrescar   (no recibe argumentos)" >&2
+	exit 2
+fi
+[ "$(id -u)" = 0 ] || {
+	echo "Ejecutalo con sudo: sudo upds-dev-refrescar" >&2
+	exit 1
+}
+
+START=$(date +%s)
+REAL_USER=${SUDO_USER:-${USER:-$(id -un)}}
+DUMP=-
+
+log_event() {
+	local result=$1 detail=${2:-} line
+	line="$(date -Iseconds) usuario=$REAL_USER como=$(id -un) logname=$(logname 2>/dev/null || echo -) ref=- sha=- release=$(basename "$(readlink "$BASE/current" 2>/dev/null || echo -)") resultado=$result duracion=$(($(date +%s) - START))s"
+	[ -z "$detail" ] || line="$line motivo=\"$detail\""
+	printf '%s\n' "$line" >>"$BITACORA" 2>/dev/null || echo "Aviso: no se pudo escribir en $BITACORA" >&2
+	logger -t upds-dev-refrescar -- "$line" 2>/dev/null || true
+}
+
+fail() {
+	log_event error "$1"
+	echo "ERROR: $1" >&2
+	echo "Revisá con: docker ps -a --filter name=upds-dev" >&2
+	exit 1
+}
+
+exec 9>>"$BASE/.lock"
+flock -w 10 9 || {
+	echo "Hay un despliegue o refresco de dev en curso." >&2
+	exit 1
+}
+
+DUMP=$(find "$DUMPS" -maxdepth 1 -name '*.dump' -type f -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+[ -n "$DUMP" ] || fail "no hay dumps en $DUMPS"
+for c in "$DB" "$API" "$WEB"; do
+	docker inspect "$c" >/dev/null 2>&1 || fail "no existe el contenedor $c (desplegá dev primero)"
+done
+log_event inicio "refrescar desde $(basename "$DUMP")"
+echo "Refrescando dev desde $DUMP"
+
+pg_restore --list "$DUMP" >/dev/null 2>&1 ||
+	docker exec -i "$DB" pg_restore --list <"$DUMP" >/dev/null ||
+	fail "el dump $(basename "$DUMP") no es válido"
+
+docker stop "$API" "$WEB" >/dev/null || fail "no se pudo detener la api y la web de dev"
+# shellcheck disable=SC2016 # expanded inside the container
+docker exec "$DB" sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" &&
+	createdb -U "$POSTGRES_USER" "$POSTGRES_DB"' || fail "no se pudo recrear la base de dev"
+# shellcheck disable=SC2016
+docker exec -i "$DB" sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl --exit-on-error' <"$DUMP" ||
+	fail "pg_restore falló"
+docker start "$API" >/dev/null || fail "no se pudo iniciar la api de dev"
+ok=1
+for _ in 1 2 3 4 5; do
+	if docker exec -w /app "$API" alembic upgrade head; then
+		ok=0
+		break
+	fi
+	sleep 5
+done
+[ $ok = 0 ] || fail "alembic upgrade head falló"
+docker start "$WEB" >/dev/null || fail "no se pudo iniciar la web de dev"
+docker exec -w /app "$API" alembic current 2>/dev/null | tail -1
+log_event refrescado "desde $(basename "$DUMP")"
+echo "Listo: dev refrescado desde $(basename "$DUMP")."

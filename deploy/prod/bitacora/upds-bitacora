@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Read-only viewer of the upds activity log (bitácora de movimientos).
+# Merges, sorted by time: SSH logins, sudo commands, deploys, docker events and
+# audit events (keys upds-*). Parts that need root use `sudo -n` when the user
+# has cached sudo credentials; otherwise they are listed as unavailable.
+set -euo pipefail
+export TZ=America/La_Paz LC_ALL=C.UTF-8
+
+MAX_LINES=400
+DEPLOY_LOG=/srv/upds/bitacora/despliegues.log
+DEV_DEPLOY_LOG=/srv/upds-dev/bitacora/despliegues.log
+DOCKER_LOG=/var/log/upds/docker-eventos.log
+AUDIT_KEYS=(upds-secretos upds-despliegue upds-config upds-comandos)
+
+case ${1:-} in
+-h | --help)
+	cat <<'EOF'
+Uso: upds-bitacora [días]   (por defecto 7)
+
+Muestra la bitácora de movimientos de la VM: entradas SSH, comandos sudo,
+despliegues (prod y dev), eventos de docker y eventos de auditoría (secretos, despliegue,
+configuración, comandos docker/sudo). Las partes que requieren root se leen
+con `sudo -n`; si tenés sudo, lo más simple es `sudo upds-bitacora`.
+EOF
+	exit 0
+	;;
+esac
+
+DIAS=${1:-7}
+if ! [[ $DIAS =~ ^[0-9]{1,3}$ ]] || [ "$DIAS" -lt 1 ]; then
+	echo "Uso: upds-bitacora [días]" >&2
+	exit 2
+fi
+SINCE=$(date -d "-$DIAS days" +%s)
+
+if [ "$(id -u)" = 0 ]; then
+	ROOT=()
+	HAS_ROOT=1
+elif sudo -n -v 2>/dev/null; then
+	ROOT=(sudo -n)
+	HAS_ROOT=1
+else
+	ROOT=()
+	HAS_ROOT=0
+fi
+if [ "$(id -u)" = 0 ] || id -nG | grep -qwE 'adm|systemd-journal'; then
+	JOURNAL=(journalctl)
+elif [ "$HAS_ROOT" = 1 ]; then
+	JOURNAL=("${ROOT[@]}" journalctl)
+else
+	JOURNAL=()
+fi
+
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+missing=()
+
+journal_since() {
+	"${JOURNAL[@]}" -q --no-pager -o short-unix --since "@$SINCE" "$@" 2>/dev/null || true
+}
+
+ssh_events() {
+	journal_since -t sshd-session -t sshd | awk '
+		/ Accepted / {
+			for (i = 1; i <= NF; i++) {
+				if ($i == "Accepted") how = $(i + 1)
+				if ($i == "for") who = $(i + 1)
+				if ($i == "from") ip = $(i + 1)
+			}
+			printf "%d\tssh\tentrada de %s desde %s (%s)\n", $1, who, ip, how
+			next
+		}
+		/ Disconnected from user / {
+			for (i = 1; i <= NF; i++) if ($i == "user") { who = $(i + 1); ip = $(i + 2) }
+			printf "%d\tssh\tsalida de %s (%s)\n", $1, who, ip
+		}'
+}
+
+sudo_events() {
+	# Leaves out the viewer's own privileged reads.
+	journal_since -t sudo | { grep -v -e '--since @' -e 'ausearch -k upds-' || true; } | awk '
+		/COMMAND=/ {
+			who = $4
+			target = "root"
+			if (match($0, /USER=[^ ;]+/)) target = substr($0, RSTART + 5, RLENGTH - 5)
+			cmd = substr($0, index($0, "COMMAND=") + 8)
+			if (length(cmd) > 110) cmd = substr(cmd, 1, 107) "..."
+			printf "%d\tsudo\t%s -> %s: %s\n", $1, who, target, cmd
+			next
+		}
+		/incorrect password|authentication failure|not in the sudoers|not allowed/ {
+			msg = $0
+			sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", msg)
+			printf "%d\tsudo\tFALLO: %s\n", $1, substr(msg, 1, 120)
+		}'
+}
+
+# $1: log file, $2: label shown in the merged view.
+deploy_events() {
+	local line ts epoch
+	while IFS= read -r line; do
+		ts=${line%% *}
+		epoch=$(date -d "$ts" +%s 2>/dev/null) || continue
+		[ "$epoch" -ge "$SINCE" ] && printf '%s\t%s\t%s\n' "$epoch" "$2" "${line#* }"
+	done <"$1"
+}
+
+docker_events() {
+	{ jq -r --argjson s "$SINCE" '
+		select(.time >= $s)
+		| [.time, .Type, .Action, ((.Actor.Attributes.name // .Actor.ID)[0:60])]
+		| @tsv' "$DOCKER_LOG" 2>/dev/null || true; } | awk -F'\t' '
+		BEGIN { tr["container"] = "contenedor"; tr["image"] = "imagen"; tr["volume"] = "volumen" }
+		function flush(k) { printf "%d\tdocker\t%s %s: %s\n", first[k], tr[type[k]], name[k], acts[k]; delete last[k] }
+		{
+			act = $3; sub(/:.*/, "", act)
+			k = $2 SUBSEP $4
+			if ((k in last) && $1 - last[k] <= 120) { acts[k] = acts[k] ", " act; last[k] = $1; next }
+			if (k in last) flush(k)
+			first[k] = $1; last[k] = $1; type[k] = $2; name[k] = $4; acts[k] = act
+		}
+		END { for (k in last) flush(k) }'
+}
+
+# Audit records grouped per minute, person, key, action and object (release
+# trees collapse to the release directory), so a deploy shows as a few lines.
+audit_events() {
+	local key start_date start_time
+	start_date=$(date -d "@$SINCE" +%x)
+	start_time=$(date -d "@$SINCE" +%H:%M:%S)
+	for key in "${AUDIT_KEYS[@]}"; do
+		{ "${ROOT[@]}" env TZ=America/La_Paz LC_ALL=C ausearch -k "$key" --start "$start_date" "$start_time" --format csv 2>/dev/null || true; } |
+			awk -F, -v key="$key" '
+				NR == 1 || $3 == "" { next }
+				{
+					split($3, d, "/"); split($4, t, ":"); if (length(d[3]) == 2) d[3] = "20" d[3]
+					epoch = mktime(d[3] " " d[1] " " d[2] " " t[1] " " t[2] " 00")
+					obj = $13
+					if (match(obj, /^\/srv\/upds\/releases\/[^\/]+/)) obj = substr(obj, 1, RLENGTH)
+					g = epoch SUBSEP $8 SUBSEP $11 SUBSEP obj SUBSEP $16
+					n[g]++
+				}
+				END {
+					for (g in n) {
+						split(g, f, SUBSEP)
+						extra = (n[g] > 1) ? " (" n[g] " veces)" : ""
+						printf "%d\taudit:%s\t%s %s %s con %s%s\n", f[1], substr(key, 6), f[2], f[3], f[4], f[5], extra
+					}
+				}'
+	done
+}
+
+if [ ${#JOURNAL[@]} -gt 0 ]; then
+	ssh_events >>"$out"
+	sudo_events >>"$out"
+else
+	missing+=("entradas SSH y comandos sudo (journal)")
+fi
+if [ -r "$DEPLOY_LOG" ]; then deploy_events "$DEPLOY_LOG" despliegue >>"$out"; else missing+=("despliegues ($DEPLOY_LOG)"); fi
+if [ -r "$DEV_DEPLOY_LOG" ]; then
+	deploy_events "$DEV_DEPLOY_LOG" despliegue-dev >>"$out"
+elif [ -e "$DEV_DEPLOY_LOG" ]; then
+	missing+=("despliegues de dev ($DEV_DEPLOY_LOG)")
+fi
+if [ -r "$DOCKER_LOG" ]; then docker_events >>"$out"; else missing+=("eventos de docker ($DOCKER_LOG)"); fi
+if [ "$HAS_ROOT" = 1 ] && command -v ausearch >/dev/null; then
+	audit_events >>"$out"
+else
+	missing+=("auditoría (ausearch)")
+fi
+
+total=$(wc -l <"$out")
+echo "Bitácora de movimientos: últimos $DIAS día(s), hora de La Paz ($total eventos)"
+if [ "$total" -gt "$MAX_LINES" ]; then
+	echo "(se muestran los últimos $MAX_LINES; pedí menos días para ver el resto)"
+fi
+sort -t"$(printf '\t')" -k1,1n "$out" | tail -n "$MAX_LINES" |
+	awk -F'\t' '{ printf "%s  %-20s %s\n", strftime("%Y-%m-%d %H:%M", $1), "[" $2 "]", $3 }'
+if [ ${#missing[@]} -gt 0 ]; then
+	echo
+	echo "No disponible para $(id -un):"
+	printf '  - %s\n' "${missing[@]}"
+	echo "  (requiere sudo: si lo tenés, ejecutá 'sudo upds-bitacora'; si no, pedíselo a un administrador)"
+fi

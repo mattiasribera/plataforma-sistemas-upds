@@ -1,0 +1,3 @@
+#!/bin/sh
+# Entry point for the shared deploy: `upds-desplegar [--entorno prod|dev] ...`.
+exec /srv/upds/desplegar.sh "$@"

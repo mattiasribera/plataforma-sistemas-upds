@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <!-- Static copy of NOMBRE_APP (core/marca.ts) for the first paint -->
+  <title>Plataforma de operaciones</title>
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <!-- PWA: manifest, theme colour (UPDS blue / dark navy, = --color-identidad) and iOS home-screen tags -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#223b87" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a1431" media="(prefers-color-scheme: dark)">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Operaciones">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- UPDS institutional type: Montserrat (headings; body text is Arial, a system font) + a mono for codes -->
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&family=Red+Hat+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <!-- Login slogan fallback where Segoe Print is missing (--font-eslogan): only its letters, a few KB -->
+  <link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&text=Profesionalshum%2B%20&display=swap" rel="stylesheet">
+  <!-- Aplica el modo oscuro antes de dibujar (evita el parpadeo) -->
+  <script>
+    try {
+      var t = localStorage.getItem('laboratorios-tema');
+      if (t === 'oscuro' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('oscuro');
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <noscript>La Plataforma de operaciones necesita JavaScript para funcionar.</noscript>
+  <app-root></app-root>
+</body>
+</html>

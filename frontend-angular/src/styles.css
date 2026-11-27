@@ -1,0 +1,708 @@
+@import 'tailwindcss';
+/* CDK overlay structure (positioning, backdrop); no colours */
+@import '@angular/cdk/overlay-prebuilt.css';
+
+/* =====================================================================
+   Tema global del sistema (Tailwind v4 + componentes propios)
+   ===================================================================== */
+/* Modo oscuro por clase en <html class="oscuro"> */
+@custom-variant dark (&:where(.oscuro, .oscuro *));
+/* Short desktop windows (e.g. a 1366×768 laptop at 100 %): the login compacts so it never scrolls */
+@custom-variant pantalla-baja (@media (min-width: 40rem) and (max-height: 760px));
+
+/* =====================================================================
+   TOKENS SEMÁNTICOS (DESIGN.md §2 "Semantic tokens"). The whole look of the
+   app lives in this block and its `:root.oscuro` twin below: swapping the
+   visual direction means changing only these values. Components use the
+   semantic classes (`bg-superficie`, `text-texto-2`, `bg-acento`,
+   `text-ok-texto`, `rounded-tarjeta`, `shadow-sombra-2`, `font-titulo`…) and
+   never hard-code colours or fonts. Default values: direction E2 (UPDS).
+   ===================================================================== */
+@theme static {
+  /* Surfaces */
+  --color-fondo: #f3f5fa;
+  --color-superficie: #ffffff;
+  --color-superficie-2: #f7f8fc;
+  --color-superficie-3: #edf0f7;
+  --color-borde: #e6eaf2;
+  --color-borde-fuerte: #d5dce8;
+  /* Sidebar and mobile header background */
+  --color-lateral: #ffffff;
+
+  /* Text: main, secondary, tertiary (captions, meta; still >= 4.5:1) */
+  --color-texto: #0f1b3d;
+  --color-texto-2: #3b4970;
+  --color-texto-3: #56658c;
+
+  /* The single accent: navigation, primary action, selection */
+  --color-acento: #223b87;
+  --color-acento-hover: #1a2e6c;
+  --color-acento-suave: #e8edf9;
+  --color-acento-texto: #223b87;
+  --color-foco: #2d4fbf;
+
+  /* Status only (semáforo, incidents, done): tinted background, text tone, solid dot */
+  --color-ok-fondo: #e2f2e9;
+  --color-ok-texto: #0b7a41;
+  --color-ok-punto: #118c4b;
+  --color-atencion-fondo: #fbefd6;
+  --color-atencion-texto: #8a5300;
+  --color-atencion-punto: #e09a12;
+  --color-critico-fondo: #fce5e7;
+  --color-critico-texto: #c50d20;
+  --color-critico-punto: #e50f25;
+
+  /* Ceded lab (cesión or relocated class) in occupancy panels and lists: solid
+     block colour, tinted background and text on that tint */
+  --color-cedida: #9333ea;
+  --color-cedida-fondo: #f3e8ff;
+  --color-cedida-texto: #6b21a8;
+
+  /* Paper and ink of things that end up printed (signature pad of the actas):
+     the same in both themes on purpose, so what you draw is what prints */
+  --color-papel: #ffffff;
+  --color-tinta: #0f1b3d;
+
+  /* The three spheres of the UPDS shield (brand mark only) */
+  --color-esfera-roja: #e50f25;
+  --color-esfera-verde: #118c4b;
+  --color-esfera-azul: #223b87;
+
+  /* Institutional identity surface (login backdrop, PWA theme colour): UPDS blue */
+  --color-identidad: #223b87;
+  --color-identidad-linea: #124f95;
+  /* Login backdrop: the edge the blue deepens to, and its dots (UPDS celeste #27bcee) */
+  --color-identidad-profundo: #14214c;
+  --color-identidad-punto: rgb(39 188 238 / 0.55);
+  /* UPDS celeste (manual): the "+" of the login slogan */
+  --color-identidad-celeste: #27bcee;
+
+  /* Radii */
+  --radius-tarjeta: 16px;
+  --radius-control: 12px;
+
+  /* Shadows: only interactive or floating surfaces (cards are flat). Values live in
+     --sombra-N so dark mode can swap them (Tailwind inlines theme shadows). */
+  --shadow-sombra-1: var(--sombra-1);
+  --shadow-sombra-2: var(--sombra-2);
+  --shadow-sombra-3: var(--sombra-3);
+
+  /* Fonts (UPDS Corporate Identity Manual 2024: Arial, Calibri, Montserrat, Univers Condensed):
+     Montserrat for headings, Arial (Calibri as fallback) for text; codes and figures keep a mono */
+  --font-texto: Arial, Calibri, 'Liberation Sans', Arimo, ui-sans-serif, system-ui, sans-serif;
+  --font-titulo: 'Montserrat', Arial, ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Red Hat Mono', ui-monospace, 'SFMono-Regular', monospace;
+  /* Login slogan only ("Profesionales + humanos"), the prototype's Segoe Print; where it does not
+     exist (phones, Mac) index.html loads Patrick Hand, just the slogan's letters */
+  --font-eslogan: 'Segoe Print', 'Patrick Hand', 'Bradley Hand', cursive;
+  --font-sans: var(--font-texto);
+
+  /* ---- Legacy scales mapped onto the semantic tokens (existing pages keep working) ---- */
+  /* Neutral scale: surfaces, borders and text */
+  --color-slate-50: var(--color-superficie-2);
+  --color-slate-100: var(--color-superficie-3);
+  --color-slate-200: var(--color-borde);
+  --color-slate-300: var(--color-borde-fuerte);
+  --color-slate-400: color-mix(in srgb, var(--color-texto-3) 70%, var(--color-superficie));
+  --color-slate-500: var(--color-texto-3);
+  --color-slate-600: var(--color-texto-2);
+  --color-slate-700: var(--color-texto-2);
+  --color-slate-800: var(--color-texto);
+  --color-slate-900: var(--color-texto);
+
+  /* Marca: the accent and its tints */
+  --color-marca-50: var(--color-acento-suave);
+  --color-marca-100: color-mix(in srgb, var(--color-acento) 16%, var(--color-superficie));
+  --color-marca-200: color-mix(in srgb, var(--color-acento) 28%, var(--color-superficie));
+  --color-marca-300: color-mix(in srgb, var(--color-acento) 45%, var(--color-superficie));
+  --color-marca-400: color-mix(in srgb, var(--color-acento) 70%, var(--color-superficie));
+  --color-marca-500: var(--color-acento);
+  --color-marca-600: var(--color-acento);
+  --color-marca-700: var(--color-acento-texto);
+  --color-marca-800: var(--color-acento-texto);
+  /* Only the login backdrop gradient still uses it */
+  --color-marca-900: #16233b;
+
+  /* "Libre": verde azulado propio (reemplaza la escala emerald en toda la app) */
+  --color-emerald-50: #e8f6f3;
+  --color-emerald-100: #cdeee7;
+  --color-emerald-300: #8fd3c4;
+  --color-emerald-500: #179e89;
+  --color-emerald-600: #0f8a78;
+  --color-emerald-700: #0b6f61;
+  --color-emerald-800: #0a594e;
+}
+
+:root {
+  --sombra-1: 0 1px 2px rgb(15 27 61 / 0.06), 0 2px 6px -2px rgb(15 27 61 / 0.06);
+  --sombra-2: 0 1px 2px rgb(15 27 61 / 0.05), 0 10px 28px -14px rgb(15 27 61 / 0.22);
+  --sombra-3: 0 2px 6px rgb(15 27 61 / 0.06), 0 30px 60px -24px rgb(15 27 61 / 0.34);
+  /* The UPDS wordmark image is navy: none in light, white in dark */
+  --filtro-logotipo: none;
+}
+
+/* Categorical chart series (DESIGN.md §2 "Charts"): read by `app-grafico`
+   (compartido/graficos) and by legends drawn in HTML. Order = series order. */
+:root {
+  --serie-1: #2a78d6;
+  --serie-2: #eb6834;
+  --serie-3: #1baf7a;
+  --serie-4: #eda100;
+  --serie-5: #e87ba4;
+  --serie-6: #008300;
+}
+:root.oscuro {
+  --serie-1: #3987e5;
+  --serie-2: #d95926;
+  --serie-3: #199e70;
+  --serie-4: #c98500;
+  --serie-5: #d55181;
+  --serie-6: #008300;
+}
+
+/* =====================================================================
+   MODO OSCURO: se redefinen las variables de color; todas las pantallas
+   lo heredan sin tocar sus plantillas.
+   ===================================================================== */
+:root.oscuro {
+  color-scheme: dark;
+  /* Semantic tokens, dark values (E2: navy steps) */
+  --color-fondo: #071027;
+  --color-superficie: #0e1a3b;
+  --color-superficie-2: #132249;
+  --color-superficie-3: #1a2b58;
+  --color-borde: #1a2a55;
+  --color-borde-fuerte: #26396d;
+  --color-lateral: #0a1431;
+  --color-texto: #e8edfb;
+  --color-texto-2: #b4c0e0;
+  --color-texto-3: #8e9cc6;
+  --color-acento: #3a5ed3;
+  --color-acento-hover: #4a6de2;
+  --color-acento-suave: rgb(110 145 255 / 0.14);
+  --color-acento-texto: #a3bbff;
+  --color-foco: #a3bbff;
+  --color-ok-fondo: rgb(34 196 119 / 0.13);
+  --color-ok-texto: #5edc9c;
+  --color-ok-punto: #22c477;
+  --color-atencion-fondo: rgb(242 178 58 / 0.13);
+  --color-atencion-texto: #f5c35a;
+  --color-atencion-punto: #f2b23a;
+  --color-critico-fondo: rgb(255 71 87 / 0.14);
+  --color-critico-texto: #ff9aa2;
+  --color-critico-punto: #ff4757;
+  --color-cedida: #c084fc;
+  --color-cedida-fondo: rgb(192 132 252 / 0.14);
+  --color-cedida-texto: #d8b4fe;
+  --color-esfera-roja: #ff4757;
+  --color-esfera-verde: #22c477;
+  --color-esfera-azul: #5b86ff;
+  --color-identidad: #0a1431;
+  --color-identidad-linea: #26396d;
+  --color-identidad-profundo: #050b1d;
+  --color-identidad-punto: rgb(91 134 255 / 0.45);
+  --sombra-1: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 2px rgb(0 0 0 / 0.35);
+  --sombra-2: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 14px 32px -16px rgb(0 0 0 / 0.75);
+  --sombra-3: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 32px 64px -24px rgb(0 0 0 / 0.9);
+  --filtro-logotipo: brightness(0) invert(1);
+
+  /* Legacy palettes still used by pages for categories (not mapped to semantic tokens) */
+  --color-emerald-50: #0d2a26;
+  --color-emerald-100: #113a32;
+  --color-emerald-200: #185447;
+  --color-emerald-300: #1f6b5c;
+  --color-emerald-500: #2bb59d;
+  --color-emerald-600: #23a38c;
+  --color-emerald-700: #74dac6;
+  --color-emerald-800: #95e5d5;
+  --color-emerald-900: #b6efe3;
+
+  --color-red-50: #2a1416;
+  --color-red-100: #3a1a1d;
+  --color-red-200: #5a2428;
+  --color-red-300: #7a2e33;
+  --color-red-700: #f3a3a3;
+  --color-red-800: #f6b7b7;
+  --color-red-900: #f9cccc;
+
+  --color-amber-50: #2a2010;
+  --color-amber-100: #3a2c12;
+  --color-amber-200: #5a4216;
+  --color-amber-300: #7a5a1c;
+  --color-amber-700: #f2c46b;
+  --color-amber-800: #f5d08a;
+  --color-amber-900: #f8dca8;
+
+  --color-purple-50: #24173a;
+  --color-purple-100: #2f1d4d;
+  --color-purple-200: #46306e;
+  --color-purple-300: #5b3d8f;
+  --color-purple-700: #cdaaf8;
+  --color-purple-800: #d9bffa;
+
+  --color-orange-50: #2b1a10;
+  --color-orange-100: #3a2212;
+  --color-orange-300: #7a4520;
+  --color-orange-700: #f7b47f;
+  --color-orange-800: #f9c59b;
+
+  --color-sky-50: #0f2230;
+  --color-sky-100: #143041;
+  --color-sky-200: #1d4258;
+  --color-sky-700: #8ccbef;
+  --color-sky-800: #a9d8f3;
+  --color-sky-900: #cbe7f7;
+
+  --color-rose-50: #2b1219;
+  --color-rose-100: #3b1822;
+  --color-rose-200: #5a2332;
+  --color-rose-300: #7a2d42;
+  --color-rose-700: #f7a3b8;
+  --color-rose-800: #f9b8c8;
+
+  --color-indigo-50: #191d3d;
+  --color-indigo-100: #222852;
+  --color-indigo-200: #2e366d;
+  --color-indigo-700: #b4bcf8;
+  --color-indigo-800: #c7cdfa;
+
+  --color-teal-100: #0f3433;
+  --color-teal-800: #8fdcd4;
+}
+
+/* =====================================================================
+   MOTION (DESIGN.md §4 "Motion"). Short, calm, no bounce: things arrive with
+   --curva-entrada (ease-out) and leave with --curva-salida (ease-in).
+   Data refreshes never animate; reduced motion turns every one of these off.
+   ===================================================================== */
+:root {
+  --mov-rapido: 120ms;  /* menus, popovers, leaving layers */
+  --mov-normal: 180ms;  /* route cross-fade, modal, sheets, side panel */
+  --mov-lento: 220ms;   /* the longest allowed: sidebar width */
+  --mov-cifra: 400ms;   /* counting figures (appCifra; mirrored by DURACION_CIFRA_MS) */
+  --mov-resaltado: 1200ms; /* row created/edited just now fades back (appResaltar) */
+  --mov-destello: 600ms;  /* a lab that got worse flashes once (appSenal) */
+  --mov-sacudida: 480ms;  /* the bell shakes once when unread avisos go up (appSenal) */
+  --mov-latido: 2.4s;     /* the "Todo operativo" dot: the only infinite loop */
+  --curva-entrada: cubic-bezier(0.2, 0, 0, 1);
+  --curva-salida: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@keyframes aparecer { from { opacity: 0; } }
+@keyframes desaparecer { to { opacity: 0; } }
+
+/* Route transitions (withViewTransitions + core/transiciones.ts): only the content area cross-fades.
+   The name is set only while <html> carries .transicion-ruta, so the sidebar, top bar and status
+   line (all in the root snapshot, which does not animate) stay perfectly still. */
+.transicion-ruta .contenido-ruta { view-transition-name: contenido; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(contenido) { animation-duration: var(--mov-normal); }
+::view-transition-old(contenido) { animation: desaparecer var(--mov-rapido) var(--curva-salida) both; }
+::view-transition-new(contenido) { animation: aparecer var(--mov-normal) var(--curva-entrada) both; }
+/* Overlays and feedback: classes for Angular's native `animate.enter` / `animate.leave` (the class
+   is added while the element arrives or leaves; Angular removes the node on animationend). They
+   only run when an element is inserted or removed, never when its data refreshes. */
+@keyframes caja-entrar { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@keyframes caja-salir { to { opacity: 0; transform: scale(0.98); } }
+@keyframes panel-entrar { from { opacity: 0; transform: translateX(32px); } }
+@keyframes panel-salir { to { opacity: 0; transform: translateX(32px); } }
+@keyframes hoja-entrar { from { transform: translateY(100%); } }
+@keyframes hoja-salir { to { transform: translateY(100%); } }
+@keyframes flotante-entrar { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes aviso-entrar { from { opacity: 0; transform: translateX(16px); } }
+@keyframes aviso-salir { to { opacity: 0; transform: translateX(16px); } }
+.entra-fundido { animation: aparecer var(--mov-normal) var(--curva-entrada); }
+.sale-fundido { animation: desaparecer var(--mov-rapido) var(--curva-salida) forwards; }
+.entra-caja { animation: caja-entrar var(--mov-normal) var(--curva-entrada); }
+.sale-caja { animation: caja-salir var(--mov-rapido) var(--curva-salida) forwards; }
+.entra-panel { animation: panel-entrar var(--mov-normal) var(--curva-entrada); }
+.sale-panel { animation: panel-salir var(--mov-rapido) var(--curva-salida) forwards; }
+.entra-hoja { animation: hoja-entrar var(--mov-normal) var(--curva-entrada); }
+.sale-hoja { animation: hoja-salir var(--mov-rapido) var(--curva-salida) forwards; }
+.entra-flotante { animation: flotante-entrar var(--mov-rapido) var(--curva-entrada); }
+.entra-aviso { animation: aviso-entrar var(--mov-normal) var(--curva-entrada); }
+.sale-aviso { animation: aviso-salir var(--mov-rapido) var(--curva-salida) forwards; }
+/* CDK menus ("⋯", filter options) are created by the CDK, so they fade in from their own class */
+.menu-flotante { animation: flotante-entrar var(--mov-rapido) var(--curva-entrada); }
+
+/* Save buttons (appBotonGuardar): an overlay with the button's own background covers the label
+   with a spinner while saving, then "✓ Guardado"; the button keeps its size and stays opaque. */
+.boton-con-estado { position: relative; }
+.boton-con-estado[aria-busy='true'], .boton-con-estado:has(> .capa-boton) { opacity: 1; pointer-events: none; }
+.capa-boton {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 0.375rem;
+  background: inherit; color: inherit; border-radius: inherit; white-space: nowrap;
+}
+.capa-boton-guardado { animation: aparecer var(--mov-rapido) var(--curva-entrada); }
+.capa-boton-guardado::before { content: '✓'; font-weight: 700; }
+.capa-boton-ocupado::before {
+  content: ''; width: 1em; height: 1em; border-radius: 9999px;
+  border: 2px solid currentColor; border-right-color: transparent; animation: girar 0.7s linear infinite;
+}
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .capa-boton-ocupado::before { border-right-color: currentColor; opacity: 0.6; } }
+
+/* Loading placeholder blocks (app-esqueleto): token surface, slow pulse; the global
+   reduced-motion rule stops the pulse and leaves the static block */
+@keyframes pulso-esqueleto { 50% { opacity: 0.55; } }
+.esqueleto { border-radius: 0.375rem; background-color: var(--color-superficie-3); animation: pulso-esqueleto 1.6s ease-in-out infinite; }
+
+/* Row created or edited just now (appResaltar): soft accent that fades out (--mov-resaltado) */
+@keyframes resaltar-fila { from { background-color: var(--color-acento-suave); } }
+.fila-resaltada, tr.fila-resaltada > td { animation: resaltar-fila var(--mov-resaltado) var(--curva-entrada); }
+
+/* Live-state signals (T6). The only infinite motion: the "Todo operativo" dot breathing slowly.
+   One-offs via appSenal: a lab tile/card that got worse flashes a ring once; the bell shakes once
+   when unread avisos go up. Polling with the same values never replays them. */
+@keyframes latido { 50% { opacity: 0.4; } }
+.punto-vivo { animation: latido var(--mov-latido) ease-in-out infinite; }
+@keyframes destello { 35% { box-shadow: 0 0 0 4px var(--color-destello); } }
+.destello-critico { --color-destello: color-mix(in srgb, var(--color-critico-punto) 45%, transparent); animation: destello var(--mov-destello) var(--curva-entrada); }
+.destello-atencion { --color-destello: color-mix(in srgb, var(--color-atencion-punto) 45%, transparent); animation: destello var(--mov-destello) var(--curva-entrada); }
+@keyframes sacudir { 20% { transform: rotate(-12deg); } 45% { transform: rotate(9deg); } 70% { transform: rotate(-4deg); } }
+.sacudir > app-icono { display: inline-flex; transform-origin: 50% 10%; animation: sacudir var(--mov-sacudida) var(--curva-entrada); }
+
+/* Sidebar groups open and close by height: the wrapper animates its single grid row between 0fr
+   and 1fr; the list keeps 12px of side room inside the clip for the active item's edge bar.
+   Closed lists turn invisible after the animation so their links leave the tab order. On the
+   collapsed desktop rail every group stays open, as before. */
+.grupo-menu {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--mov-normal) var(--curva-entrada), visibility 0s;
+}
+.grupo-menu > ul { min-height: 0; overflow: hidden; margin-inline: -12px; padding-inline: 12px; }
+.grupo-menu.grupo-cerrado {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows var(--mov-normal) var(--curva-salida), visibility 0s var(--mov-normal);
+}
+@media (width >= 64rem) {
+  .riel-menu .grupo-menu.grupo-cerrado { grid-template-rows: 1fr; visibility: visible; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* Textos con el color propio de una carrera, sistema o tipo de evento:
+   esos colores son oscuros, en modo oscuro se aclaran para poder leerlos */
+:root.oscuro .color-dinamico { filter: brightness(1.6) saturate(0.9); }
+
+/* Identity header on UPDS blue (legal pages): the blue sphere takes its dark-mode tone so it does not vanish */
+.panel-identidad { --color-esfera-azul: #5b86ff; }
+
+/* Login backdrop, an approved exception to "no gradients / no infinite motion" (DESIGN.md §5):
+   UPDS blue deepening to the edges, a floor of dots drifting sideways like a marquee, a fine dot
+   sky drifting the other way and three blurred spheres floating. Colours come from the identidad
+   tokens; the global reduced-motion rule stops all of it. */
+.fondo-login { background: radial-gradient(ellipse at 50% 30%, var(--color-identidad) 0%, var(--color-identidad-profundo) 100%); }
+.fondo-login-piso {
+  position: absolute; left: -50%; right: -50%; bottom: 0; height: 60%;
+  background-image: radial-gradient(circle, var(--color-identidad-punto) 3px, transparent 3.6px);
+  background-size: 34px 34px;
+  transform: perspective(700px) rotateX(45deg);
+  transform-origin: bottom center;
+  mask-image: linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.6) 40%, transparent 95%);
+  animation: login-marquee 6s linear infinite;
+}
+.fondo-login-cielo {
+  position: absolute; inset: 0;
+  background-image: radial-gradient(circle, rgb(255 255 255 / 0.18) 1.2px, transparent 1.6px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 65%);
+  animation: login-marquee-inversa 40s linear infinite;
+}
+.fondo-login-esfera {
+  position: absolute; border-radius: 9999px;
+  background: radial-gradient(circle at 35% 35%, var(--color-identidad-punto), transparent 70%);
+  filter: blur(2px);
+  animation: login-flotar 14s ease-in-out infinite;
+}
+@keyframes login-marquee { to { background-position: 34px 0; } }
+@keyframes login-marquee-inversa { to { background-position: -220px 0; } }
+@keyframes login-flotar { 50% { transform: translate(18px, -24px); } }
+
+@keyframes respira { 0%, 100% { transform: scale(1); opacity: 1; } 45% { transform: scale(0.62); opacity: 0.55; } }
+
+/* Mi turno (E2): the shift clock and the checklist progress bar. Motion only; colours stay in tokens. */
+@keyframes reloj-halo { 0%, 100% { transform: scale(1); opacity: 0.16; } 50% { transform: scale(1.5); opacity: 0.05; } }
+.reloj-avance { transition: stroke-dasharray 1s cubic-bezier(0.22, 1, 0.36, 1); }
+.reloj-halo { opacity: 0.16; transform-box: fill-box; transform-origin: center; animation: reloj-halo 2.6s ease-in-out infinite; }
+.check-barra { transition: width 0.6s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .reloj-halo { animation: none; }
+  .reloj-avance, .check-barra { transition: none; }
+}
+
+@layer base {
+  html, body { height: 100%; }
+  body { @apply bg-fondo font-texto text-texto antialiased; font-feature-settings: 'tnum' 1; }
+  h1, h2, h3 { font-family: var(--font-titulo); letter-spacing: -0.01em; }
+  :focus-visible { outline: 2px solid var(--color-foco); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  [hidden] { display: none !important; }
+}
+
+@layer components {
+  /* Sidebar links (E2): quiet text, the single accent marks the active item (tint + 3px bar at the edge) */
+  .enlace-menu {
+    @apply relative flex min-h-[38px] w-full min-w-0 items-center gap-[11px] rounded-[10px] px-2.5 text-sm font-medium text-texto-2 transition hover:bg-superficie-3 hover:text-texto focus-visible:-outline-offset-2;
+  }
+  .enlace-menu > app-icono { @apply text-texto-3; }
+  .enlace-menu-activo { @apply bg-acento-suave font-semibold text-acento-texto hover:bg-acento-suave hover:text-acento-texto; }
+  .enlace-menu-activo > app-icono { @apply text-acento-texto; }
+  /* The bar sits in the nav padding (px-3; px-2 on the collapsed rail) */
+  .enlace-menu-activo::before { content: ''; @apply absolute top-[9px] bottom-[9px] -left-3 w-[3px] rounded-r-[3px] bg-acento; }
+  @media (width >= 64rem) { .riel-menu .enlace-menu-activo::before { @apply -left-2; } }
+  /* Count on a sidebar link (e.g. my pending tickets): "needs a look" tone; a dot on the collapsed rail */
+  .cuenta-menu {
+    @apply ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-atencion-fondo px-1.5 text-[11px] font-bold text-atencion-texto tabular-nums;
+  }
+  @media (width >= 64rem) {
+    .riel-menu .cuenta-menu { @apply absolute top-1.5 right-1.5 h-2 min-w-0 w-2 bg-atencion-punto p-0 text-[0px]; }
+  }
+
+  /* Hover cards (appFicha): names that open a card get a quiet dotted underline on hover/focus */
+  .ficha-disparador { @apply rounded-sm decoration-borde-fuerte decoration-dotted underline-offset-[3px]; }
+  .ficha-disparador:is(:hover, :focus-visible) { @apply underline; }
+  .enlace-ficha { @apply mt-3 inline-flex min-h-8 items-center text-[13px] font-semibold text-acento-texto hover:underline pointer-coarse:min-h-11; }
+
+  /* Public legal pages (/privacidad, /terminos) and their small links (login footer too) */
+  .texto-legal h2 { @apply mb-2 font-titulo text-lg font-semibold text-texto; }
+  .texto-legal p + p { @apply mt-2; }
+  .texto-legal ul { @apply list-disc space-y-1 pl-5 text-texto-2; }
+  .texto-legal p { @apply text-texto-2; }
+  .enlace-legal { @apply inline-flex min-h-8 items-center font-medium text-acento-texto hover:underline pointer-coarse:min-h-11; }
+
+  /* The three spheres of the UPDS shield (logo lockup, loader) */
+  .esfera {
+    --esfera: var(--color-esfera-roja);
+    @apply block h-[7px] w-[7px] rounded-full;
+    background: radial-gradient(circle at 34% 30%, rgb(255 255 255 / 0.7) 0 16%, transparent 50%), var(--esfera);
+  }
+  .esfera-verde { --esfera: var(--color-esfera-verde); }
+  .esfera-azul { --esfera: var(--color-esfera-azul); }
+  /* Breathing spheres: global loading (role=status) and live indicators (.vivo, "En vivo") */
+  :is([role='status'], .vivo) .esfera { animation: respira 2.4s ease-in-out infinite; }
+  :is([role='status'], .vivo) .esfera-verde { animation-delay: 0.3s; }
+  :is([role='status'], .vivo) .esfera-azul { animation-delay: 0.6s; }
+  /* Live indicator without a fresh read: still spheres, dimmed */
+  .vivo-pausa .esfera { animation: none; opacity: 0.45; }
+  /* The navy wordmark image turns white in dark mode */
+  .logotipo-upds { filter: var(--filtro-logotipo); }
+
+  /* Botones (base común + variantes) */
+  .btn-primario, .btn-secundario, .btn-peligro, .btn-fantasma {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-control px-3.5 py-2 font-titulo text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primario { @apply bg-acento text-white shadow-sombra-1 hover:bg-acento-hover; }
+  .btn-secundario { @apply border border-borde-fuerte bg-superficie text-texto hover:bg-superficie-3; }
+  .btn-peligro { @apply bg-critico-punto text-white hover:bg-critico-texto dark:text-fondo; }
+  .btn-fantasma { @apply text-texto-2 hover:bg-superficie-3 hover:text-texto; }
+  .btn-sm { @apply rounded-lg px-2.5 py-1 text-xs; }
+  /* Toggle button (secondary at rest): pressed = accent border + tint + accent text, stays enabled-looking */
+  .btn-alternar[aria-pressed='true'] { @apply border-acento bg-acento-suave text-acento-texto hover:bg-acento-suave; }
+
+  /* Formularios */
+  .etiqueta { @apply mb-1 block text-[13px] font-medium text-texto-2; }
+  /* En el celular 16px: con menos, el iPhone agranda la pantalla al tocar el campo */
+  .campo { @apply w-full rounded-control border border-borde-fuerte bg-superficie px-3 py-2 text-base text-texto outline-none transition focus:border-acento focus:ring-2 focus:ring-acento-suave disabled:bg-superficie-3 sm:text-sm; }
+
+  /* Tarjetas */
+  .tarjeta { @apply rounded-tarjeta border border-borde bg-superficie; }
+
+  /* Chips */
+  .chip { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium; }
+
+  /* Tablas */
+  .tabla { @apply w-full text-left text-sm; }
+  .tabla th { @apply border-b border-borde bg-superficie-2 px-3 py-2 text-[13px] font-medium text-texto-3; }
+  .tabla td { @apply border-b border-borde px-3 py-2 align-top; }
+  .tabla tbody tr:hover { @apply bg-superficie-2; }
+
+  /* Icon-only button: 32px with a mouse, 44px on touch (rule below) */
+  .btn-icono { @apply inline-flex h-8 min-w-8 items-center justify-center rounded-lg text-texto-2 transition hover:bg-superficie-3 hover:text-texto disabled:cursor-not-allowed disabled:opacity-50; }
+}
+
+/*
+ * Responsive patterns (M6, DESIGN.md §13). Shared by every page; no page restyles them.
+ */
+/* Unlayered on purpose: beats size utilities (min-h-9, h-8…) on touch screens only */
+/* Touch: every button, field and chip-button reaches 44px (WCAG 2.5.5) */
+@media (pointer: coarse) {
+  .btn-primario, .btn-secundario, .btn-peligro, .btn-fantasma, .btn-sm, .campo, .toque { min-height: 44px; }
+  .btn-icono { height: 44px; min-width: 44px; }
+  /* Small visual controls (16–24px boxes) keep their look and get an invisible 44px hit area */
+  .toque-ampliado { position: relative; }
+  .toque-ampliado::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+}
+
+@layer components {
+  /*
+   * Table → card list under md: each row becomes a card, each cell a "label value" line.
+   * Cells carry `data-etiqueta="Correo"`; a cell without it spans the row (name, actions).
+   */
+  @media (width < 48rem) {
+    .tabla-apilada thead { @apply sr-only; }
+    .tabla-apilada, .tabla-apilada tbody, .tabla-apilada tr, .tabla-apilada td { display: block; width: 100%; }
+    .tabla-apilada tr { @apply border-b border-borde px-4 py-3 last:border-b-0; }
+    .tabla-apilada td { @apply flex min-w-0 items-start gap-3 border-0 px-0 py-1 text-left; overflow-wrap: anywhere; }
+    .tabla-apilada td[data-etiqueta]::before { content: attr(data-etiqueta); @apply w-28 shrink-0 font-texto text-[13px] text-texto-3; }
+    .tabla-apilada td:empty { display: none; }
+    /* Variant for rows of fields: the label sits above its control */
+    .tabla-apilada-vertical td { @apply flex-col gap-1; }
+    .tabla-apilada-vertical td[data-etiqueta]::before { @apply w-auto; }
+  }
+
+  /* A table that must stay a table (grids, matrices): horizontal scroll with the first column pinned */
+  .tabla-fija th:first-child, .tabla-fija td:first-child { @apply sticky left-0 z-[1] bg-superficie; }
+  .tabla-fija thead th:first-child { @apply z-[2] bg-superficie-2; }
+  .tabla-fija tbody tr:hover td:first-child { @apply bg-superficie-2; }
+
+  /*
+   * List screens (DESIGN.md §9.8–9.10): ONE surface per list, groups separated by
+   * whitespace and a small heading with its count, quiet row actions.
+   */
+  .superficie-lista { @apply rounded-tarjeta bg-superficie px-6 pt-2 pb-6 shadow-sombra-1; }
+  .grupo-lista + .grupo-lista { @apply mt-8; }
+  .titulo-grupo {
+    @apply mt-4 flex items-baseline gap-2 border-b border-borde pb-2 font-texto text-xs leading-none font-bold tracking-[0.06em] text-texto-2 uppercase;
+  }
+  .titulo-grupo .cuenta { @apply font-medium text-texto-3 tabular-nums; }
+  /* Table inside a list surface: no header band, hairlines only */
+  .tabla.tabla-lista th { @apply bg-transparent px-2 pt-4 pb-2 text-[12.5px] font-medium text-texto-3; }
+  .tabla.tabla-lista tbody tr:last-child td { @apply border-b-0; }
+  /* Desktop cells only: under md `.tabla-apilada` turns rows into cards with its own spacing */
+  @media (width >= 48rem) {
+    .tabla.tabla-lista td { @apply px-2 py-3; }
+    .tabla.tabla-lista td.celda-acciones { @apply py-2 align-middle; }
+  }
+  @media (width < 48rem) {
+    .tabla-apilada.tabla-lista td.celda-acciones { @apply pt-2; }
+  }
+  @media (width < 40rem) {
+    .superficie-lista { @apply rounded-control px-1 pt-1 pb-3; }
+    .titulo-grupo { @apply mx-3 mt-3; }
+  }
+
+  /* Compact filter bar (app-barra-filtros) */
+  .boton-filtro {
+    @apply inline-flex h-9 items-center gap-1 rounded-lg border border-borde-fuerte bg-superficie px-3 text-sm font-medium whitespace-nowrap text-texto-2 transition hover:border-texto-3;
+  }
+  .boton-filtro b { @apply font-semibold text-texto; }
+  .boton-filtro-activo, .boton-filtro[aria-pressed='true'] { @apply border-transparent bg-acento-suave text-acento-texto; }
+  .boton-filtro-activo b { @apply text-acento-texto; }
+  .chip-quitar {
+    @apply inline-flex h-7 items-center gap-1 rounded-full bg-acento-suave pr-1 pl-3 text-[13px] font-semibold whitespace-nowrap text-acento-texto transition hover:bg-borde-fuerte;
+  }
+  .enlace-limpiar {
+    @apply rounded px-1 text-sm font-semibold whitespace-nowrap text-acento-texto underline decoration-1 underline-offset-[3px];
+  }
+
+  /* Floating menu (CDK menu, rendered in the overlay container): filter options and row menus */
+  .menu-flotante { @apply max-h-80 min-w-48 overflow-y-auto rounded-control border border-borde bg-superficie p-1 shadow-sombra-2; }
+  .item-menu {
+    @apply flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-texto outline-none hover:bg-superficie-2 focus:bg-superficie-2 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .item-menu > app-icono { @apply text-texto-3; }
+  .item-menu[aria-checked='true'] { @apply font-bold text-acento-texto; }
+  .item-menu-peligro, .item-menu-peligro > app-icono { @apply text-critico-texto; }
+
+  /* Row actions (app-acciones-fila): the primary one is a quiet link that turns into a button */
+  .accion-principal {
+    @apply inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-3 text-[13.5px] font-semibold whitespace-nowrap text-acento-texto transition hover:border-borde-fuerte hover:bg-superficie disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  :is(tr, li, .fila):is(:hover, :focus-within) .accion-principal { @apply border-borde-fuerte bg-superficie; }
+  .accion-principal-peligro { @apply text-critico-texto; }
+  /* "⋯" only appears on hover/focus where there is a mouse and room; always on touch and phones */
+  @media (hover: hover) and (width >= 40rem) {
+    .accion-mas { opacity: 0; transition: opacity 0.12s; }
+    :is(tr, li, .fila):is(:hover, :focus-within) .accion-mas,
+    .accion-mas[aria-expanded='true'],
+    .accion-mas:focus-visible { opacity: 1; }
+  }
+  @media (hover: none), (width < 40rem) {
+    .accion-principal { @apply border-borde-fuerte; }
+  }
+
+  /* Primary action bar: sticks to the bottom of the screen on phones, inline from md */
+  .barra-acciones { @apply flex flex-wrap items-center justify-end gap-2; }
+  @media (width < 48rem) {
+    .barra-acciones { @apply sticky bottom-0 z-10 -mx-4 border-t border-borde bg-superficie px-4 py-3; }
+    .barra-acciones > .btn-primario { @apply flex-1; }
+  }
+}
+
+
+/*
+ * Printing one block of a page (e.g. an attention ticket): the page adds
+ * `imprimiendo` to <body> right before window.print() and removes it after,
+ * so only `.zona-impresion` is printed, in black on white even in dark mode.
+ * Without the body class, printing behaves as before.
+ */
+@media print {
+  body.imprimiendo * { visibility: hidden; }
+  body.imprimiendo .zona-impresion,
+  body.imprimiendo .zona-impresion * { visibility: visible; color: #000 !important; background: transparent !important; }
+  body.imprimiendo .zona-impresion { position: absolute; top: 0; left: 0; width: 100%; padding: 0; background: #fff !important; }
+  body.imprimiendo .no-imprimir { display: none !important; }
+}
+
+/*
+ * Printing a multi-page report (Soporte "Reporte mensual"): the page adds
+ * `imprimiendo-reporte` to <body> before window.print(). The side menu, the
+ * mobile header and `.no-imprimir` controls are dropped and every scroll
+ * container is released so the report flows over several pages in color.
+ */
+@media print {
+  body.imprimiendo-reporte aside,
+  body.imprimiendo-reporte header,
+  body.imprimiendo-reporte .no-imprimir { display: none !important; }
+  body.imprimiendo-reporte,
+  body.imprimiendo-reporte * { overflow: visible !important; }
+  body.imprimiendo-reporte .h-full { height: auto !important; }
+  body.imprimiendo-reporte main { padding: 0 !important; }
+  body.imprimiendo-reporte .zona-reporte { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body.imprimiendo-reporte .zona-reporte .tarjeta { break-inside: avoid; }
+  body.imprimiendo-reporte details { display: none !important; }
+}
+
+/* App scrollbars: a slim rounded thumb on a clear track, drawn with the theme tokens so it follows
+   light and dark mode. Chromium and Safari use the ::-webkit-scrollbar rules (setting scrollbar-color
+   would switch them off); Firefox only knows the standard properties. .scroll-menu keeps its own. */
+@layer base {
+  ::-webkit-scrollbar { width: 12px; height: 12px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    min-height: 40px;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+    background-color: color-mix(in srgb, var(--color-texto-3) 35%, transparent);
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--color-texto-3) 60%, transparent); }
+  ::-webkit-scrollbar-thumb:active { background-color: var(--color-acento); }
+  @supports not selector(::-webkit-scrollbar) {
+    html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-texto-3) 45%, transparent) transparent; }
+  }
+}
+
+/* Sidebar menu: thin overlay-style scrollbar, only visible while hovering or scrolling. */
+@layer components {
+  .scroll-menu {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    transition: scrollbar-color 0.2s;
+  }
+  .scroll-menu:hover,
+  .scroll-menu:focus-within {
+    scrollbar-color: color-mix(in srgb, var(--color-texto-3) 40%, transparent) transparent;
+  }
+  .scroll-menu::-webkit-scrollbar { width: 6px; }
+  .scroll-menu::-webkit-scrollbar-track { background: transparent; }
+  .scroll-menu::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+  .scroll-menu:hover::-webkit-scrollbar-thumb,
+  .scroll-menu:focus-within::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--color-texto-3) 40%, transparent); }
+  .scroll-menu::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--color-texto-3) 65%, transparent); }
+}

@@ -1,0 +1,23 @@
+# The docker events service keeps its file open, hence copytruncate.
+/var/log/upds/docker-eventos.log {
+	weekly
+	rotate 8
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+}
+
+/var/log/sudo.log {
+	su root syslog
+	weekly
+	rotate 8
+	compress
+	delaycompress
+	missingok
+	notifempty
+	postrotate
+		/usr/lib/rsyslog/rsyslog-rotate
+	endscript
+}

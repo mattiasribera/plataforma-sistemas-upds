@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly UPDS multimedia mirror, Sunday 04:00 La Paz
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00 America/La_Paz
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

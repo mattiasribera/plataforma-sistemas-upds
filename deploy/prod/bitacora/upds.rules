@@ -1,0 +1,28 @@
+## upds activity log (bitácora de movimientos). Installed as /etc/audit/rules.d/upds.rules
+## by deploy/prod/bitacora/instalar.sh, which fills in @SUDO_BINS@ / @DOCKER_BIN@ with the
+## resolved executables. View with `upds-bitacora` or `sudo ausearch -k <key> -i`.
+
+## Secrets: production env file and tunnel token.
+-w /srv/upds/shared -p wa -k upds-secretos
+
+## Deploys: the `current` symlink and the release trees.
+-w /srv/upds/current -p wa -k upds-despliegue
+-w /srv/upds/releases -p wa -k upds-despliegue
+-w /srv/upds/desplegar.sh -p wa -k upds-despliegue
+
+## Host configuration of the stack.
+-w /etc/fstab -p wa -k upds-config
+-w /etc/stupds -p wa -k upds-config
+-w /usr/local/sbin/upds-backup-db -p wa -k upds-config
+-w /usr/local/sbin/upds-backup-multimedia -p wa -k upds-config
+-w /usr/local/bin/upds-bitacora -p wa -k upds-config
+-w /etc/systemd/system/upds-backup-db.service -p wa -k upds-config
+-w /etc/systemd/system/upds-backup-db.timer -p wa -k upds-config
+-w /etc/systemd/system/upds-backup-multimedia.service -p wa -k upds-config
+-w /etc/systemd/system/upds-backup-multimedia.timer -p wa -k upds-config
+-w /etc/systemd/system/upds-docker-eventos.service -p wa -k upds-config
+-w /etc/audit/rules.d/upds.rules -p wa -k upds-config
+-w /etc/rsyslog.d/30-upds-sudo.conf -p wa -k upds-config
+
+## Every docker / sudo run by a logged-in person (auid >= 1000).
+@EXEC_RULES@

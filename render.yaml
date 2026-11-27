@@ -1,0 +1,31 @@
+# Public portfolio demo backend (docs/DEMO.md): one free Render web service built
+# from backend-fastapi/Dockerfile, on a Neon Postgres. Never point it at real data:
+# DEMO_MODE lets anyone sign in as the demo Jefe.
+services:
+  - type: web
+    name: soporte-tecnico-demo-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend-fastapi/Dockerfile
+    dockerContext: ./backend-fastapi
+    healthCheckPath: /health
+    # Free instances have no pre-deploy step: migrate and seed (idempotent, a no-op
+    # once the demo data exists) on every start, then serve on Render's $PORT.
+    dockerCommand: >-
+      sh -c "python -m alembic upgrade head && python scripts/seed_demo.py &&
+      exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-5002}"
+    envVars:
+      - key: DEMO_MODE
+        value: "true"
+      - key: GOOGLE_LOGIN_ENABLED
+        value: "false"
+      # Neon connection string with the psycopg driver, e.g.
+      # postgresql+psycopg://USER:PASSWORD@HOST/DBNAME?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      # The Vercel frontend proxies /api (same origin), so CORS is only needed when
+      # a browser calls this service directly, e.g. https://soporte-tecnico-demo.vercel.app
+      - key: CORS_ORIGINS
+        sync: false

@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Runs the Angular dev server from the developer's own clone, on a per-user
+# port bound to 127.0.0.1, with `/api` proxied to the DEVELOPMENT stack
+# ($UPDS_DEV_URL, by default http://192.0.2.10:4214) or, with `--backend propio`, to the developer's own
+# sandbox from `upds-back` (http://127.0.0.1:<5200 + n>). It never talks to
+# production.
+#
+#   upds-front [--backend dev|propio] [--puerto N] [--host IP] [--puerto-de [usuario]] [-h]
+set -euo pipefail
+
+# The dev stack's address; must match the target in proxy.dev.conf.json.
+DEV_URL=${UPDS_DEV_URL:-http://192.0.2.10:4214}
+# VM host shown in the ssh hints (set UPDS_HOST to your VM's address).
+VM_HOST=${UPDS_HOST:-<ip-de-la-vm>}
+DEST=${UPDS_REPO_DIR:-$HOME/Soporte_Tecnico}
+FRONT=$DEST/frontend-angular
+PROXY=proxy.dev.conf.json
+# Per-user proxy for --backend propio; generated here, never committed.
+PROXY_PROPIO=${XDG_CONFIG_HOME:-$HOME/.config}/upds/proxy.propio.json
+
+indice_de() { # fixed map for the team, uid - 999 for anyone else (same as upds-back)
+	local u=$1 uid
+	case $u in
+	dev1) echo 1 ;;
+	dev2) echo 2 ;;
+	dev3) echo 3 ;;
+	*)
+		uid=$(id -u "$u") || return 1
+		echo $((uid - 999))
+		;;
+	esac
+}
+puerto_de() { echo $((4200 + $(indice_de "$1"))); }
+api_propia_de() { echo $((5200 + $(indice_de "$1"))); }
+
+uso() {
+	cat <<EOF
+Uso: upds-front [--backend dev|propio] [--puerto N] [--host IP]
+
+Levanta el frontend (ng serve) desde $FRONT
+en http://localhost:<tu puerto>, con /api apuntando a:
+  dev     (por defecto) la API de DESARROLLO compartida ($DEV_URL;
+          sus datos son una copia de producción, no producción)
+  propio  tu sandbox de upds-back (http://127.0.0.1:$(api_propia_de "$(id -un)"));
+          úsalo si tu rama cambia el backend o las migraciones
+
+Puertos: dev1 4201, dev2 4202, dev3 4203, otros 4200 + (uid - 999).
+Tu puerto: $(puerto_de "$(id -un)")
+
+Cómo abrirlo en tu PC:
+  - VS Code (Remote-SSH) reenvía el puerto solo: abre http://localhost:<puerto>.
+  - Sin VS Code: ssh -L <puerto>:localhost:<puerto> $(id -un)@$VM_HOST
+
+Ctrl+C lo detiene. Requiere haber corrido upds-preparar.
+  --backend B       dev (por defecto) o propio
+  --puerto N        usa otro puerto
+  --host IP         escucha en esa IP en vez de 127.0.0.1 (p. ej. 192.0.2.10 para
+                    abrirlo desde la VPN del equipo sin túnel; lo ve toda esa red)
+  --puerto-de [u]   solo muestra el puerto de un usuario (por defecto el tuyo)
+EOF
+}
+
+PUERTO='' BACKEND=dev HOST=127.0.0.1
+while [ $# -gt 0 ]; do
+	case $1 in
+	--puerto) PUERTO=${2:-}; shift 2 || { uso >&2; exit 2; } ;;
+	--puerto=*) PUERTO=${1#*=}; shift ;;
+	--host) HOST=${2:-}; shift 2 || { uso >&2; exit 2; } ;;
+	--host=*) HOST=${1#*=}; shift ;;
+	--backend) BACKEND=${2:-}; shift 2 || { uso >&2; exit 2; } ;;
+	--backend=*) BACKEND=${1#*=}; shift ;;
+	--puerto-de) puerto_de "${2:-$(id -un)}"; exit ;;
+	-h | --help) uso; exit 0 ;;
+	*) echo "Opción desconocida: $1" >&2; uso >&2; exit 2 ;;
+	esac
+done
+
+[ "$(id -u)" != 0 ] || { echo "Ejecútalo con tu usuario, no como root." >&2; exit 1; }
+PUERTO=${PUERTO:-$(puerto_de "$(id -un)")}
+case $PUERTO in '' | *[!0-9]*) echo "Puerto inválido: $PUERTO" >&2; exit 2 ;; esac
+case $HOST in '' | *[!0-9.]* | .* | *. | *..*) echo "Host inválido: $HOST (una IPv4, p. ej. 127.0.0.1)" >&2; exit 2 ;; esac
+case $BACKEND in dev | propio) ;; *) echo "Backend inválido: $BACKEND (dev o propio)" >&2; exit 2 ;; esac
+
+[ -f "$FRONT/package.json" ] || { echo "No encuentro $FRONT: ejecuta upds-preparar" >&2; exit 1; }
+[ -x "$FRONT/node_modules/.bin/ng" ] || { echo "Faltan dependencias en $FRONT: ejecuta upds-preparar (npm ci)" >&2; exit 1; }
+if [ "$BACKEND" = propio ]; then
+	API_URL=http://127.0.0.1:$(api_propia_de "$(id -un)")
+	# Generated per user from the same shape as proxy.dev.conf.json; only the target differs.
+	(
+		umask 077
+		install -d -m 700 "$(dirname "$PROXY_PROPIO")"
+		printf '{\n  "/api": {\n    "target": "%s",\n    "secure": false,\n    "changeOrigin": true\n  }\n}\n' "$API_URL" >"$PROXY_PROPIO"
+	)
+	PROXY=$PROXY_PROPIO
+	ESPERADO=$API_URL
+	DESCRIPCION="tu sandbox"
+else
+	[ -f "$FRONT/$PROXY" ] || { echo "Tu rama no tiene $PROXY: actualízala desde develop (git merge origin/develop)" >&2; exit 1; }
+	API_URL=$DEV_URL
+	ESPERADO=$DEV_URL
+	DESCRIPCION="desarrollo"
+fi
+
+# Guard rail: the proxy must point to the chosen backend, nothing else.
+TARGET=$(cd "$FRONT" && node -e 'const c=require(require("path").resolve(process.argv[1])); process.stdout.write(String((c["/api"]||{}).target||""))' "$PROXY")
+if [ "$TARGET" != "$ESPERADO" ]; then
+	echo "$PROXY manda /api a '$TARGET', no a $DESCRIPCION ($ESPERADO). No arranco." >&2
+	exit 1
+fi
+
+if ss -ltnH "sport = :$PUERTO" | grep -q .; then
+	quien=$(ps -eo user=,args= | awk -v p="$PUERTO" '$0 ~ "ng serve" && $0 ~ "--port[= ]" p "( |$)" {print $1; exit}')
+	echo "El puerto $PUERTO ya está en uso${quien:+ por $quien (ng serve)}." >&2
+	echo "Si es tuyo, detén el otro upds-front; si no, usa: upds-front --puerto <otro>" >&2
+	exit 1
+fi
+
+code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$API_URL/api/auth/config" || true)
+if [ "$code" != 200 ]; then
+	echo "AVISO: la API de $DESCRIPCION responde '$code' en $API_URL/api/auth/config" >&2
+	[ "$BACKEND" = dev ] || echo "       ¿levantaste tu sandbox? upds-back (estado: upds-back --estado)" >&2
+fi
+
+cat <<EOF
+Frontend: http://$([ "$HOST" = 127.0.0.1 ] && echo localhost || echo "$HOST"):$PUERTO   (/api -> $API_URL, $DESCRIPCION)
+Desde tu PC: VS Code reenvía el puerto; o ssh -L $PUERTO:localhost:$PUERTO $(id -un)@$VM_HOST
+EOF
+cd "$FRONT"
+export NG_CLI_ANALYTICS=false
+exec ./node_modules/.bin/ng serve --proxy-config "$PROXY" --host "$HOST" --port "$PUERTO"

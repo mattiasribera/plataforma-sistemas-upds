@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily UPDS database backup at 03:00 La Paz
+
+[Timer]
+OnCalendar=*-*-* 03:00 America/La_Paz
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

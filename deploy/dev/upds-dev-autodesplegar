@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# Automatic deploy of `develop` to the development stack (upds-dev, shown at
+# dev.example.com). Run every ~5 minutes by upds-dev-autodesplegar.timer as
+# the system user upds-auto; installed as /usr/local/sbin/upds-dev-autodesplegar
+# by deploy/dev/instalar-autodespliegue.sh.
+#
+# Each run compares the tip of `develop` on GitHub (one `git ls-remote` with the
+# shared read-only deploy key) with the commit of /srv/upds-dev/current:
+#   - same commit                     -> nothing to do (exit 0)
+#   - a dev deploy holds the lock     -> skipped, the next run retries (exit 0)
+#   - the compose file or a Dockerfile differs from current
+#                                     -> not deployed: manual deploy required (exit 1)
+#   - otherwise                       -> `desplegar.sh --entorno dev <sha>`
+# The target is always dev: production is never deployed from here, and any
+# other --entorno is refused. Deploys show in the dev bitácora with
+# usuario=upds-auto (the identity that ran them) and ref=<full sha>.
+#
+# Why the compose guard: every merge to develop is built and started through
+# the docker daemon, which is root on the VM. develop's branch protection
+# (review + CI) is the main gate; changes to what docker is told to run
+# (compose file, Dockerfiles) additionally need a person to deploy them with
+# `upds-desplegar --entorno dev`.
+#
+# State of a commit that did not deploy: /srv/upds-dev/.autodespliegue-fallido
+# (sha=, intentos=, ultimo=<epoch>, motivo=deploy|compose). A failed deploy is
+# retried up to MAX_ATTEMPTS times, at least COOLDOWN seconds apart; after
+# that, or for motivo=compose, every run exits 1 (unit shown as failed) until
+# develop moves or the commit is deployed by hand. Deleting the file restarts
+# the attempts.
+#
+# Test overrides (also used by deploy/dev/tests/test-autodesplegar.sh):
+# UPDS_AUTO_BASE, UPDS_AUTO_DESPLEGAR, UPDS_DEPLOY_KEY, UPDS_DEPLOY_KNOWN_HOSTS.
+set -euo pipefail
+umask 002
+
+REMOTE=git@github.com:mattiasribera/Soporte_Tecnico.git
+BRANCH=develop
+BASE=${UPDS_AUTO_BASE:-/srv/upds-dev}
+DESPLEGAR=${UPDS_AUTO_DESPLEGAR:-/srv/upds/desplegar.sh}
+DEPLOY_DIR=/srv/upds/shared/github-deploy
+DEPLOY_KEY=${UPDS_DEPLOY_KEY:-$DEPLOY_DIR/id_ed25519}
+KNOWN_HOSTS=${UPDS_DEPLOY_KNOWN_HOSTS:-$DEPLOY_DIR/known_hosts}
+STATE_FILE=$BASE/.autodespliegue-fallido
+LOCK=$BASE/.lock
+MAX_ATTEMPTS=3
+COOLDOWN=1800
+# What desplegar.sh hands to docker for dev: the compose file it runs from the
+# release, and the Dockerfiles of the two images it builds.
+GUARDED_FILES=(deploy/dev/docker-compose.yml backend-fastapi/Dockerfile frontend-angular/Dockerfile)
+export TZ=America/La_Paz
+
+usage() {
+	cat <<'EOF'
+Uso: upds-dev-autodesplegar [--entorno dev] [--revisar]
+
+Despliega en desarrollo la punta de develop si cambió desde el último
+despliegue. Lo ejecuta upds-dev-autodesplegar.timer cada ~5 minutos.
+Nunca despliega producción.
+
+  --entorno dev  Único entorno aceptado (cualquier otro se rechaza).
+  --revisar      Muestra el sha de develop en GitHub, el de current, el estado
+                 de un sha que no se pudo desplegar y lo que haría, y ejecuta
+                 `desplegar.sh --entorno dev --revisar`. No despliega.
+  -h, --help     Muestra esta ayuda.
+
+Si cambia deploy/dev/docker-compose.yml o un Dockerfile, no se despliega solo:
+hay que desplegar a mano con `upds-desplegar --entorno dev`. Un despliegue
+fallido se reintenta hasta 3 veces, con 30 minutos entre intentos. Para
+reiniciar los intentos: borrar /srv/upds-dev/.autodespliegue-fallido.
+EOF
+}
+
+REVISAR=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	-h | --help)
+		usage
+		exit 0
+		;;
+	--revisar) REVISAR=1 ;;
+	--entorno | --entorno=*)
+		if [ "$1" = --entorno ]; then
+			entorno=${2:-}
+			[ $# -ge 2 ] && shift
+		else
+			entorno=${1#--entorno=}
+		fi
+		if [ "$entorno" != dev ]; then
+			echo "Solo se despliega desarrollo automáticamente; entorno rechazado: '${entorno}'" >&2
+			exit 2
+		fi
+		;;
+	*)
+		echo "Opción desconocida: $1" >&2
+		usage >&2
+		exit 2
+		;;
+	esac
+	shift
+done
+
+is_sha() { [[ ${1:-} =~ ^[0-9a-f]{40}$ ]]; }
+
+# True if $1 and $2 name the same commit. Either side may be the sha7 of a
+# release name; the comparison uses the shorter length, at least 7 chars.
+same_commit() {
+	local a=$1 b=$2 n
+	n=${#a}
+	[ ${#b} -lt "$n" ] && n=${#b}
+	[ "$n" -ge 7 ] && [ "${a:0:n}" = "${b:0:n}" ]
+}
+
+TMP=
+trap '[ -z "$TMP" ] || rm -rf -- "$TMP"' EXIT
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/upds-dev-autodesplegar.XXXXXX")
+
+# Exports the ssh command git uses: same options as desplegar.sh, including its
+# private copy of a key we own (ssh refuses a group-readable key of the caller).
+setup_git_ssh() {
+	local key=$DEPLOY_KEY
+	[ -r "$DEPLOY_KEY" ] || {
+		echo "no se puede leer la deploy key $DEPLOY_KEY" >&2
+		return 1
+	}
+	[ -r "$KNOWN_HOSTS" ] || {
+		echo "no se puede leer $KNOWN_HOSTS" >&2
+		return 1
+	}
+	if [ -O "$DEPLOY_KEY" ]; then
+		key=$TMP/id_ed25519
+		(umask 077 && cp -- "$DEPLOY_KEY" "$key") || return 1
+	fi
+	export GIT_SSH_COMMAND="ssh -i '$key' -o IdentitiesOnly=yes -o UserKnownHostsFile='$KNOWN_HOSTS' -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o BatchMode=yes -o ConnectTimeout=15"
+	export GIT_TERMINAL_PROMPT=0
+}
+
+# Prints the full sha of the tip of $BRANCH on GitHub.
+remote_sha() {
+	local out sha
+	out=$(git ls-remote --exit-code "$REMOTE" "refs/heads/$BRANCH") || return 1
+	sha=${out%%[[:space:]]*}
+	is_sha "$sha" || return 1
+	printf '%s\n' "$sha"
+}
+
+# Prints the commit of the release `current` points to: the full sha that
+# desplegar.sh writes to <release>/.despliegue, else the sha7 suffix of the
+# release name (<YYYYmmdd-HHMMSS>-<sha7>). Empty if there is no release.
+current_sha() {
+	local rel sha
+	[ -L "$BASE/current" ] || return 0
+	rel=$(basename "$(readlink "$BASE/current")")
+	sha=$(sed -n 's/^sha=//p' "$BASE/releases/$rel/.despliegue" 2>/dev/null || true)
+	if is_sha "$sha"; then
+		printf '%s\n' "$sha"
+	elif [[ ${rel##*-} =~ ^[0-9a-f]{7}$ ]]; then
+		printf '%s\n' "${rel##*-}"
+	fi
+}
+
+# Loads STATE_SHA, STATE_ATTEMPTS, STATE_LAST, STATE_REASON (empty if none).
+load_state() {
+	STATE_SHA=$(sed -n 's/^sha=//p' "$STATE_FILE" 2>/dev/null || true)
+	STATE_ATTEMPTS=$(sed -n 's/^intentos=//p' "$STATE_FILE" 2>/dev/null || true)
+	STATE_LAST=$(sed -n 's/^ultimo=//p' "$STATE_FILE" 2>/dev/null || true)
+	STATE_REASON=$(sed -n 's/^motivo=//p' "$STATE_FILE" 2>/dev/null || true)
+	is_sha "$STATE_SHA" || STATE_SHA=
+	[[ $STATE_ATTEMPTS =~ ^[0-9]+$ ]] || STATE_ATTEMPTS=0
+	[[ $STATE_LAST =~ ^[0-9]+$ ]] || STATE_LAST=0
+}
+
+# Writes the state of commit $1: attempts $2, reason $3 (deploy|compose).
+save_state() {
+	local tmp
+	tmp=$(mktemp "$STATE_FILE.XXXXXX") || return 1
+	if printf 'sha=%s\nintentos=%s\nultimo=%s\nmotivo=%s\n' "$1" "$2" "$(date +%s)" "$3" >"$tmp" &&
+		chmod 664 "$tmp" && mv -f -- "$tmp" "$STATE_FILE"; then
+		return 0
+	fi
+	rm -f -- "$tmp"
+	return 1
+}
+
+# True if another process holds desplegar.sh's lock. Probes without waiting
+# and releases it at once, so desplegar.sh can take it right after.
+lock_busy() {
+	! (flock -n 9) 9>>"$LOCK"
+}
+
+# Compares GUARDED_FILES between the current release and commit $1 (fetched
+# shallowly with the deploy key). Prints the files that differ. Returns 0 if
+# all are equal, 1 if some differ (or there is no current release), 2 if the
+# candidate could not be fetched.
+compose_diff() {
+	local sha=$1 repo=$TMP/candidato f cur cand changed=0
+	git init -q "$repo" && git -C "$repo" fetch -q --depth 1 "$REMOTE" "$sha" || return 2
+	if [ ! -L "$BASE/current" ]; then
+		echo "(no hay release en current)"
+		return 1
+	fi
+	for f in "${GUARDED_FILES[@]}"; do
+		cur=$BASE/current/$f
+		cand=$TMP/cand
+		if git -C "$repo" show "$sha:$f" >"$cand" 2>/dev/null; then
+			[ -f "$cur" ] && cmp -s "$cur" "$cand" && continue
+		else
+			[ -e "$cur" ] || continue
+		fi
+		echo "$f"
+		changed=1
+	done
+	return $changed
+}
+
+if ! setup_git_ssh || ! REMOTE_SHA=$(remote_sha); then
+	echo "No se pudo leer la punta de $BRANCH en GitHub; no se despliega nada." >&2
+	exit 1
+fi
+CURRENT_SHA=$(current_sha)
+load_state
+NOW=$(date +%s)
+ATTEMPTS=0
+[ "$STATE_SHA" = "$REMOTE_SHA" ] && ATTEMPTS=$STATE_ATTEMPTS
+
+if [ -n "$CURRENT_SHA" ] && same_commit "$CURRENT_SHA" "$REMOTE_SHA"; then
+	ACTION=nada
+elif [ "$STATE_SHA" = "$REMOTE_SHA" ] && [ "$STATE_REASON" = compose ]; then
+	ACTION=compose
+elif [ "$STATE_SHA" = "$REMOTE_SHA" ] && [ "$ATTEMPTS" -ge "$MAX_ATTEMPTS" ]; then
+	ACTION=abandonado
+elif [ "$STATE_SHA" = "$REMOTE_SHA" ] && [ $((NOW - STATE_LAST)) -lt "$COOLDOWN" ]; then
+	ACTION=espera
+elif lock_busy; then
+	ACTION=ocupado
+else
+	ACTION=desplegar
+fi
+
+MANUAL="desplegar a mano con: upds-desplegar --entorno dev $REMOTE_SHA"
+
+if [ "$REVISAR" = 1 ]; then
+	echo "Revisión del despliegue automático de desarrollo (no despliega)"
+	echo "  $BRANCH en GitHub: $REMOTE_SHA"
+	echo "  current:           ${CURRENT_SHA:-ninguno}"
+	if [ -n "$STATE_SHA" ]; then
+		echo "  sin desplegar:     $STATE_SHA (motivo=$STATE_REASON, intentos=$STATE_ATTEMPTS/$MAX_ATTEMPTS, último $(date -d "@$STATE_LAST" '+%F %T'))"
+	else
+		echo "  sin desplegar:     ninguno"
+	fi
+	case $ACTION in
+	nada) echo "Haría: nada (desarrollo ya corre $BRANCH)" ;;
+	compose) echo "Haría: nada (cambió compose o un Dockerfile; $MANUAL)" ;;
+	abandonado) echo "Haría: nada y fallaría (sin intentos; se reintenta cuando $BRANCH avance o se borre $STATE_FILE)" ;;
+	espera) echo "Haría: nada por ahora (espera de $((COOLDOWN / 60)) min entre intentos)" ;;
+	ocupado) echo "Haría: nada por ahora (hay un despliegue en curso)" ;;
+	desplegar) echo "Haría: comparar compose y Dockerfiles con current y, si no cambiaron, $DESPLEGAR --entorno dev $REMOTE_SHA" ;;
+	esac
+	echo "Revisión de desplegar.sh:"
+	if env -u UPDS_BASE "$DESPLEGAR" --entorno dev --revisar; then
+		exit 0
+	fi
+	echo "desplegar.sh --revisar falló: el despliegue automático no podría desplegar." >&2
+	exit 1
+fi
+
+case $ACTION in
+nada)
+	# A manual deploy may have resolved a remembered failure.
+	rm -f -- "$STATE_FILE"
+	echo "Desarrollo ya corre $BRANCH (${REMOTE_SHA:0:7}); nada que hacer."
+	exit 0
+	;;
+compose)
+	echo "${REMOTE_SHA:0:7}: compose changed — manual deploy required (upds-desplegar --entorno dev). Cambió compose o un Dockerfile; $MANUAL." >&2
+	exit 1
+	;;
+abandonado)
+	echo "${REMOTE_SHA:0:7} falló $ATTEMPTS veces; no se reintenta hasta que $BRANCH avance ($MANUAL, o borrar $STATE_FILE)." >&2
+	exit 1
+	;;
+espera)
+	echo "${REMOTE_SHA:0:7} falló (intento $ATTEMPTS/$MAX_ATTEMPTS); próximo intento después de $(date -d "@$((STATE_LAST + COOLDOWN))" '+%H:%M')."
+	exit 0
+	;;
+ocupado)
+	echo "Hay un despliegue de desarrollo en curso; se reintenta en la próxima pasada."
+	exit 0
+	;;
+esac
+
+set +e
+changed=$(compose_diff "$REMOTE_SHA")
+guard=$?
+set -e
+if [ "$guard" = 2 ]; then
+	echo "No se pudo descargar ${REMOTE_SHA:0:7} para comparar compose; se reintenta en la próxima pasada." >&2
+	exit 1
+fi
+if [ "$guard" != 0 ]; then
+	save_state "$REMOTE_SHA" 0 compose || echo "Aviso: no se pudo escribir $STATE_FILE" >&2
+	echo "${REMOTE_SHA:0:7}: compose changed — manual deploy required (upds-desplegar --entorno dev). Cambió: $(echo "$changed" | paste -sd ' ' -)" >&2
+	exit 1
+fi
+
+echo "Desplegando $BRANCH ${CURRENT_SHA:-ninguno} -> $REMOTE_SHA en desarrollo (intento $((ATTEMPTS + 1))/$MAX_ATTEMPTS)"
+# The full sha (not `develop`) pins the deploy to the commit compared above.
+# UPDS_BASE is dropped so desplegar.sh always uses its own dev base.
+LOG=$TMP/salida
+set +e
+env -u UPDS_BASE "$DESPLEGAR" --entorno dev "$REMOTE_SHA" 2>&1 | tee "$LOG"
+rc=${PIPESTATUS[0]}
+set -e
+
+if [ "$rc" = 0 ]; then
+	rm -f -- "$STATE_FILE"
+	exit 0
+fi
+# desplegar.sh prints "Desplegando ..." once it holds the lock and has logged
+# resultado=inicio; before that the failure is not the commit's fault.
+# deploy/dev/tests/test-autodesplegar.sh checks both strings still exist there.
+if grep -q '^Desplegando ' "$LOG"; then
+	save_state "$REMOTE_SHA" $((ATTEMPTS + 1)) deploy || echo "Aviso: no se pudo escribir $STATE_FILE" >&2
+	echo "Falló el despliegue de ${REMOTE_SHA:0:7} (intento $((ATTEMPTS + 1))/$MAX_ATTEMPTS)." >&2
+	exit 1
+fi
+if grep -q 'otro despliegue en curso' "$LOG"; then
+	echo "Otro despliegue tomó el lock; se reintenta en la próxima pasada."
+	exit 0
+fi
+echo "desplegar.sh terminó con código $rc antes de empezar; se reintenta en la próxima pasada." >&2
+exit 1

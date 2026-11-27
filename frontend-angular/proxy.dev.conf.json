@@ -1,0 +1,7 @@
+{
+  "/api": {
+    "target": "http://192.0.2.10:4214",
+    "secure": false,
+    "changeOrigin": true
+  }
+}

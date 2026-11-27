@@ -1,0 +1,44 @@
+[Unit]
+Description=UPDS dev: deploy develop to the upds-dev stack if it changed
+Documentation=file:/usr/local/share/upds/README-dev.md
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/upds-dev-autodesplegar
+# upds-auto is a dedicated system user in groups upds and docker: exactly the
+# access any developer already uses to run `upds-desplegar --entorno dev`
+# (deploy key and .env.dev readable by upds, /srv/upds-dev writable by upds,
+# docker socket). Not root, and its bitácora lines read usuario=upds-auto,
+# which tells automatic deploys apart from people's.
+User=upds-auto
+Group=upds
+SupplementaryGroups=docker
+# A typical deploy takes ~35 s; an image rebuild after dependency changes can
+# take minutes. Killing a deploy halfway is worse than a slow one.
+TimeoutStartSec=20min
+Nice=5
+
+# Hardening that keeps the docker client, git and ssh working. Only the dev
+# base and the user's home are writable: /srv/upds (production) is read-only.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/upds-dev /var/lib/upds-auto
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# No RestrictSUIDSGID: its seccomp filter answers openat2 with ENOSYS and GNU
+# tar (used by desplegar.sh to unpack each release) then fails on every file.
+# NoNewPrivileges already stops setuid/setgid binaries from gaining privileges.
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

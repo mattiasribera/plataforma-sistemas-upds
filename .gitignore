@@ -1,0 +1,60 @@
+# Secrets and local environment (templates *.example stay tracked)
+.env
+.env.*
+!.env*.example
+.env*.local
+backend-fastapi/.env
+deploy/prod/.env.prod
+deploy/dev/.env.dev
+appsettings.Development.json
+# Retired stacks: local copies may still hold their secrets
+deploy/podman/
+deploy/systemd/
+
+# Real data: payroll, schedules, uploads and dumps never go to git
+*.csv
+*.xlsx
+/*.jpeg
+/*.jpg
+*.db
+*.db-shm
+*.db-wal
+backend-fastapi/data/*.json
+backend-fastapi/data/asignacion/
+backups/*.dump
+backups/*.sql
+docs/csv/
+
+# Python
+__pycache__/
+backend-fastapi/.venv/
+.pytest_cache/
+.ruff_cache/
+backend-fastapi/chroma_db/
+
+# Node and builds
+node_modules/
+.angular/
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Logs
+logs/
+
+# Agent and tool working files (kept local)
+odd/
+handoff/
+.agents/
+.atl/
+.claude/
+.gitnexus
+.omo/
+.opencode/
+.playwright-mcp/
+skills-lock.json
+
+# OS
+.DS_Store
+Thumbs.db

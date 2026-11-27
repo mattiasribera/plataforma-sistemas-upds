@@ -1,0 +1,3 @@
+# Members of upds may refresh the development database from the latest
+# production dump, with no arguments. Installed as /etc/sudoers.d/upds-dev.
+%upds ALL=(root) NOPASSWD: /usr/local/bin/upds-dev-refrescar ""
