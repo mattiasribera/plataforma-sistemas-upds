@@ -45,3 +45,4 @@ supabase/11_usuarios_prueba.sql
 *.local.env
 .env
 .env.*
+.vercel

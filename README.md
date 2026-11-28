@@ -14,7 +14,7 @@ sede Santa Cruz, Bolivia).
 
 ![Dashboard de Soporte: atenciones del mes, áreas que más piden y mapa de calor por día](docs/img/dashboard-soporte.webp)
 
-> **Demo en vivo:** próximamente · entra con un clic como Jefe, Técnico, Encargado o
+> **Demo en vivo:** [soporte-tecnico-demo.vercel.app](https://soporte-tecnico-demo.vercel.app) · entra con un clic como Jefe, Técnico, Encargado o
 > Auxiliar. Los datos son inventados y se reinician cada noche.
 
 ---
@@ -74,7 +74,7 @@ para usarse tanto desde la PC como desde el celular.
 
 ## Demo en vivo
 
-**Próximamente.**
+**[soporte-tecnico-demo.vercel.app](https://soporte-tecnico-demo.vercel.app)** (la primera carga puede tardar ~1 minuto: la API gratuita se duerme cuando no se usa).
 
 - En la pantalla de inicio, **«Entrar como jefe / técnico / encargado / auxiliar»** abre la sesión
   de ese rol sin contraseña. Cada rol ve un menú distinto: el Jefe ve todo, el Técnico su trabajo
