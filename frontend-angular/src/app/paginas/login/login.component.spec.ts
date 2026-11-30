@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthService, EstadoCorreo } from '../../core/auth.service';
 import { CARGAR_GIS, ConfigLogin, GoogleAccountsId } from '../../core/google-login';
 import { DEMO_BUILD, DemoBuild } from '../../core/demo';
@@ -31,7 +31,7 @@ async function montar(
   returnUrl: string | null = null,
   aviso: string | null = null,
   estado: EstadoCorreo = 'password',
-  demoBuild: DemoBuild = { activo: false, esperaMs: 0, reintentos: 0, pausaMs: 0 },
+  demoBuild: DemoBuild = { activo: false, esperaMs: 0, reintentos: 0, pausaMs: 0, cuentaRegresivaS: 60 },
   configEstricta: () => Promise<ConfigLogin> = () => Promise.resolve(config),
 ): Promise<Montaje> {
   TestBed.resetTestingModule();
@@ -264,7 +264,7 @@ describe('LoginComponent email-first flow', () => {
 
 describe('LoginComponent demo sign-in', () => {
   const DEMO: ConfigLogin = { ...DESHABILITADO, demo: true };
-  const BUILD_DEMO: DemoBuild = { activo: true, esperaMs: 0, reintentos: 3, pausaMs: 0 };
+  const BUILD_DEMO: DemoBuild = { activo: true, esperaMs: 0, reintentos: 3, pausaMs: 0, cuentaRegresivaS: 60 };
 
   function botonesDemo(elemento: HTMLElement): string[] {
     return [...elemento.querySelectorAll('[data-demo-login] button')].map((b) => b.textContent?.trim() ?? '');
@@ -320,6 +320,72 @@ describe('LoginComponent demo sign-in', () => {
   it('never shows the waking-up message outside a demo build', async () => {
     const { elemento, auth } = await montar(DESHABILITADO);
     expect(elemento.querySelector('[data-despertando]')).toBeNull();
+    expect(elemento.querySelector('[data-cuenta-regresiva]')).toBeNull();
     expect(auth.configLoginEstricta).not.toHaveBeenCalled();
+  });
+});
+
+describe('LoginComponent demo wake-up countdown', () => {
+  const DEMO: ConfigLogin = { ...DESHABILITADO, demo: true };
+  const BUILD_DEMO: DemoBuild = { activo: true, esperaMs: 0, reintentos: 40, pausaMs: 3000, cuentaRegresivaS: 60 };
+
+  afterEach(() => vi.useRealTimers());
+
+  /** Advances the fake clock and lets Angular render what changed */
+  async function avanzar(m: Montaje, ms: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    m.fixture.detectChanges();
+  }
+
+  function cuenta(m: Montaje): string {
+    return m.elemento.querySelector('[data-cuenta-regresiva]')?.textContent?.trim() ?? '';
+  }
+
+  it('counts the estimated wake-up down from 60 s every second, then says it is almost ready', async () => {
+    vi.useFakeTimers();
+    const m = await montar(DEMO, false, null, null, 'password', BUILD_DEMO, () => new Promise<ConfigLogin>(() => undefined));
+    await avanzar(m, 0);
+    expect(m.elemento.querySelector('[data-despertando]')?.textContent).toContain('Despertando la demo');
+    expect(cuenta(m)).toContain('60 s');
+    await avanzar(m, 1000);
+    expect(cuenta(m)).toContain('59 s');
+    await avanzar(m, 9000);
+    expect(cuenta(m)).toContain('50 s');
+    await avanzar(m, 50_000);
+    expect(cuenta(m)).toContain('Ya casi está…');
+    await avanzar(m, 5000);
+    expect(cuenta(m)).toContain('Ya casi está…');
+  });
+
+  it('keeps polling every 3 s and enables the demo sign-in as soon as the backend answers', async () => {
+    vi.useFakeTimers();
+    let intentos = 0;
+    const m = await montar(DEMO, false, null, null, 'password', BUILD_DEMO, () =>
+      ++intentos < 10 ? Promise.reject(new Error('502')) : Promise.resolve(DEMO),
+    );
+    await avanzar(m, 0);
+    expect(m.elemento.querySelector('[data-demo-login]')).toBeNull();
+    await avanzar(m, 3000);
+    expect(intentos).toBe(2);
+    await avanzar(m, 7 * 3000);
+    expect(intentos).toBe(9);
+    expect(m.elemento.querySelector('[data-despertando]')).not.toBeNull();
+    await avanzar(m, 3000);
+    expect(intentos).toBe(10);
+    expect(m.elemento.querySelector('[data-demo-login]')).not.toBeNull();
+    expect(m.elemento.querySelector('[data-despertando]')).toBeNull();
+    const boton = m.elemento.querySelector<HTMLButtonElement>('[data-demo-login] button');
+    expect(boton?.disabled).toBe(false);
+  });
+
+  it('stops its countdown when the login is destroyed', async () => {
+    vi.useFakeTimers();
+    const m = await montar(DEMO, false, null, null, 'password', BUILD_DEMO, () => new Promise<ConfigLogin>(() => undefined));
+    await avanzar(m, 1000);
+    const antes = vi.getTimerCount();
+    m.fixture.destroy();
+    expect(vi.getTimerCount()).toBeLessThan(antes);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

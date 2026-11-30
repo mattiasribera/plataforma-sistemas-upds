@@ -45,7 +45,8 @@ exactly as before.
   users and editing any other account still works.
 - The login page shows the "Entrar como …" buttons and the layout shows the banner
   "Demo — los datos se reinician cada noche". The demo build also says
-  "Despertando la demo…" while a cold backend starts, and retries the first request.
+  "Despertando la demo…" with an estimated countdown while a cold backend starts, and
+  retries the first request every 3 s until the API answers.
 
 The demo accounts also accept the normal email + password login:
 `demo.jefe@demo.upds.test`, `demo.tecnico@…`, `demo.encargado@…`,
@@ -115,5 +116,8 @@ reset may stop working; visitors simply click a demo button again.
 
 Render's free web services sleep after about 15 minutes without traffic and take up
 to a minute to wake up. The first visit after a quiet period therefore waits on the
-login page ("Despertando la demo…") until the API answers; later requests are fast.
+login page ("Despertando la demo…", with a ~60 s estimated countdown) until the API answers;
+later requests are fast. To shorten that wait, the demo build pings `GET /api/auth/config`
+(fire-and-forget) as soon as any page loads, so the backend starts booting before the
+visitor reaches the login.
 Neon's free tier also suspends an idle database, which adds a second or two.
