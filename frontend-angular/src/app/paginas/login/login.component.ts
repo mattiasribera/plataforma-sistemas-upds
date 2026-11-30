@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
+import { AvisoDespertarComponent } from '../../compartido/aviso-despertar.component';
 import { IconoComponent } from '../../compartido/icono.component';
 import { destinoDeParametros } from '../../core/volver';
 import { AuthService, EstadoCorreo } from '../../core/auth.service';
@@ -40,7 +41,7 @@ const PASOS_CON_GOOGLE: readonly PasoLogin[] = ['correo', 'google'];
  */
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, NgTemplateOutlet, IconoComponent, MarcoLoginComponent],
+  imports: [FormsModule, NgTemplateOutlet, AvisoDespertarComponent, IconoComponent, MarcoLoginComponent],
   template: `
     <app-marco-login>
       <main class="tarjeta relative z-10 w-full max-w-[22rem] px-6 pt-6 pb-5 text-center shadow-sombra-3 sm:px-7 pantalla-baja:pt-4 pantalla-baja:pb-4">
@@ -50,10 +51,7 @@ const PASOS_CON_GOOGLE: readonly PasoLogin[] = ['correo', 'google'];
             <h1 class="text-lg font-bold text-acento-texto">{{ nombreApp }}</h1>
             <p class="mt-0.5 mb-4 text-[13px] text-texto-2 pantalla-baja:mb-3">Inicia sesión para continuar</p>
             @if (despertando()) {
-              <p data-despertando class="mb-3 flex gap-2 rounded-control bg-acento-suave px-3 py-2 text-left text-xs text-acento-texto" role="status">
-                <app-icono nombre="info" [tamano]="16" class="mt-px shrink-0" />
-                <span>Despertando la demo… El servidor gratuito se apaga cuando nadie lo usa y tarda hasta un minuto en arrancar.</span>
-              </p>
+              <app-aviso-despertar class="mb-3 block" />
             }
             @if (demo()) {
               <section data-demo-login class="mb-4 rounded-control border border-borde bg-superficie-2 p-3 text-left" aria-labelledby="titulo-demo">
@@ -213,10 +211,14 @@ export class LoginComponent {
   protected readonly demo = signal(false);
   /** Demo build only: the login config is taking long (a cold-starting free backend) */
   protected readonly despertando = signal(false);
+  private relojDespertar: ReturnType<typeof setTimeout> | undefined;
   protected readonly rolesDemo = ROLES_DEMO;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.destruido.set(true));
+    inject(DestroyRef).onDestroy(() => {
+      this.destruido.set(true);
+      this.dejarDeDespertar();
+    });
     afterNextRender(() => void this.prepararGoogle());
   }
 
@@ -330,24 +332,36 @@ export class LoginComponent {
 
   /**
    * Login config of a demo build: it waits for a free backend that may be cold-starting: after a
-   * moment it says so, and it retries a failed request (e.g. a proxy timeout) a few times.
+   * moment it says so with an estimated countdown, and it keeps retrying a failed request (e.g. a
+   * proxy timeout) every `pausaMs` until the backend answers, which enables the demo sign-in.
    */
   private async leerConfigDemo(): Promise<ConfigLogin> {
-    const reloj = setTimeout(() => this.despertando.set(true), this.demoBuild.esperaMs);
+    this.relojDespertar = setTimeout(() => this.empezarADespertar(), this.demoBuild.esperaMs);
     try {
       for (let intento = 0; ; intento++) {
         try {
           return await this.auth.configLoginEstricta();
         } catch {
           if (intento >= this.demoBuild.reintentos || this.destruido()) return this.auth.configLogin();
-          this.despertando.set(true);
+          this.empezarADespertar();
           await new Promise((listo) => setTimeout(listo, this.demoBuild.pausaMs));
         }
       }
     } finally {
-      clearTimeout(reloj);
-      this.despertando.set(false);
+      this.dejarDeDespertar();
     }
+  }
+
+  /** Shows the wake-up notice; its countdown lives in `app-aviso-despertar` */
+  private empezarADespertar(): void {
+    clearTimeout(this.relojDespertar);
+    if (!this.destruido()) this.despertando.set(true);
+  }
+
+  /** Hides the wake-up notice (which stops its countdown) */
+  private dejarDeDespertar(): void {
+    clearTimeout(this.relojDespertar);
+    this.despertando.set(false);
   }
 
   /** Shows the official Google button when the backend enables it and the GIS script loads */

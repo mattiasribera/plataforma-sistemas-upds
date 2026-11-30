@@ -8,6 +8,7 @@ import { provideServiceWorker } from '@angular/service-worker';
 import { routes } from './app.routes';
 import { ActualizacionService } from './core/actualizacion.service';
 import { authInterceptor } from './core/auth.interceptor';
+import { despertarBackendDemo } from './core/demo';
 import { TituloAppStrategy } from './core/marca';
 import { alCrearTransicionRuta } from './core/transiciones';
 
@@ -28,5 +29,7 @@ export const appConfig: ApplicationConfig = {
     // PWA: shell-only cache (ngsw-config.json, never /api); production builds only, once the app settles
     provideServiceWorker('ngsw-worker.js', { enabled: !isDevMode(), registrationStrategy: 'registerWhenStable:30000' }),
     provideAppInitializer(() => inject(ActualizacionService).iniciar()),
+    // Portfolio demo build: wake the sleeping free backend right away (fire-and-forget)
+    provideAppInitializer(despertarBackendDemo),
   ],
 };
