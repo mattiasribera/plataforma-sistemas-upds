@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
+import { AvisoDespertarComponent } from '../../compartido/aviso-despertar.component';
 import { IconoComponent } from '../../compartido/icono.component';
 import { destinoDeParametros } from '../../core/volver';
 import { AuthService, EstadoCorreo } from '../../core/auth.service';
@@ -40,7 +41,7 @@ const PASOS_CON_GOOGLE: readonly PasoLogin[] = ['correo', 'google'];
  */
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, NgTemplateOutlet, IconoComponent, MarcoLoginComponent],
+  imports: [FormsModule, NgTemplateOutlet, AvisoDespertarComponent, IconoComponent, MarcoLoginComponent],
   template: `
     <app-marco-login>
       <main class="tarjeta relative z-10 w-full max-w-[22rem] px-6 pt-6 pb-5 text-center shadow-sombra-3 sm:px-7 pantalla-baja:pt-4 pantalla-baja:pb-4">
@@ -50,11 +51,7 @@ const PASOS_CON_GOOGLE: readonly PasoLogin[] = ['correo', 'google'];
             <h1 class="text-lg font-bold text-acento-texto">{{ nombreApp }}</h1>
             <p class="mt-0.5 mb-4 text-[13px] text-texto-2 pantalla-baja:mb-3">Inicia sesión para continuar</p>
             @if (despertando()) {
-              <p data-despertando class="mb-3 flex gap-2 rounded-control bg-acento-suave px-3 py-2 text-left text-xs text-acento-texto" role="status">
-                <app-icono nombre="info" [tamano]="16" class="mt-px shrink-0" />
-                <span>Despertando la demo… El servidor gratuito se apaga cuando nadie lo usa y tarda hasta un minuto en arrancar.
-                  <b data-cuenta-regresiva class="block font-semibold">{{ segundosRestantes() > 0 ? 'Tiempo estimado: ' + segundosRestantes() + ' s' : 'Ya casi está…' }}</b></span>
-              </p>
+              <app-aviso-despertar class="mb-3 block" />
             }
             @if (demo()) {
               <section data-demo-login class="mb-4 rounded-control border border-borde bg-superficie-2 p-3 text-left" aria-labelledby="titulo-demo">
@@ -214,10 +211,7 @@ export class LoginComponent {
   protected readonly demo = signal(false);
   /** Demo build only: the login config is taking long (a cold-starting free backend) */
   protected readonly despertando = signal(false);
-  /** Estimated seconds left while the demo wakes up; 0 means "almost ready" */
-  protected readonly segundosRestantes = signal(0);
   private relojDespertar: ReturnType<typeof setTimeout> | undefined;
-  private cuentaRegresiva: ReturnType<typeof setInterval> | undefined;
   protected readonly rolesDemo = ROLES_DEMO;
 
   constructor() {
@@ -358,23 +352,15 @@ export class LoginComponent {
     }
   }
 
-  /** Shows the wake-up notice and starts its countdown (once) */
+  /** Shows the wake-up notice; its countdown lives in `app-aviso-despertar` */
   private empezarADespertar(): void {
     clearTimeout(this.relojDespertar);
-    if (this.despertando() || this.destruido()) return;
-    this.despertando.set(true);
-    this.segundosRestantes.set(this.demoBuild.cuentaRegresivaS);
-    this.cuentaRegresiva = setInterval(() => {
-      const quedan = this.segundosRestantes() - 1;
-      this.segundosRestantes.set(Math.max(quedan, 0));
-      if (quedan <= 0) clearInterval(this.cuentaRegresiva);
-    }, 1000);
+    if (!this.destruido()) this.despertando.set(true);
   }
 
-  /** Hides the wake-up notice and clears its timers */
+  /** Hides the wake-up notice (which stops its countdown) */
   private dejarDeDespertar(): void {
     clearTimeout(this.relojDespertar);
-    clearInterval(this.cuentaRegresiva);
     this.despertando.set(false);
   }
 

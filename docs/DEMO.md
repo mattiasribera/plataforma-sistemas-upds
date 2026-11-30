@@ -119,5 +119,7 @@ to a minute to wake up. The first visit after a quiet period therefore waits on 
 login page ("Despertando la demo…", with a ~60 s estimated countdown) until the API answers;
 later requests are fast. To shorten that wait, the demo build pings `GET /api/auth/config`
 (fire-and-forget) as soon as any page loads, so the backend starts booting before the
-visitor reaches the login.
+visitor reaches the login. On any other route, while the first page waits past a moment
+for the session check, the app shell shows the same notice and countdown instead of a
+blank page.
 Neon's free tier also suspends an idle database, which adds a second or two.
